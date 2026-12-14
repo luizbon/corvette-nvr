@@ -1,6 +1,7 @@
 //! Typed configuration, JSON Schema generation, Frigate YAML importer, and Profile resolution.
 
 pub mod frigate_import;
+pub mod secrets;
 
 use std::collections::BTreeMap;
 
@@ -11,6 +12,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use frigate_import::{DiagnosticSeverity, ImportDiagnostic, ImportReport, import_frigate_yaml};
+pub use secrets::{
+    CompositeSecretResolver, EnvSecretResolver, FileSecretResolver, MapSecretResolver,
+    ResolvedConfigTemplate, SecretResolver, is_allowed_secret_key,
+};
 
 /// Default detection frame rate when omitted.
 pub const DEFAULT_DETECT_FPS: u8 = 5;
@@ -68,6 +73,12 @@ pub enum ConfigError {
         /// Rejection reason.
         reason: String,
     },
+    /// Referenced secret placeholder could not be resolved.
+    #[error("unresolved secret placeholder '{0}'")]
+    UnresolvedSecret(String),
+    /// Referenced secret key did not match `CORVETTE_*` or `FRIGATE_*` naming rules.
+    #[error("disallowed secret placeholder key '{0}'")]
+    DisallowedSecretKey(String),
 }
 
 /// Top-level Corvette NVR configuration.

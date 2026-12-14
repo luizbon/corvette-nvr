@@ -42,6 +42,7 @@ fn workspace_enforces_no_unsafe_and_supply_chain_policies() {
 
     let forbidden_block = concat!("unsafe", " {");
     let forbidden_fn = concat!("unsafe", " fn ");
+    let forbidden_cmd = concat!("Command", "::new(");
     for file in rs_files {
         if file.ends_with("security_boundaries.rs") {
             continue;
@@ -52,5 +53,16 @@ fn workspace_enforces_no_unsafe_and_supply_chain_policies() {
             "unexpected unsafe code in {}",
             file.display()
         );
+        assert!(
+            !content.contains(forbidden_cmd),
+            "unexpected shell/process execution in {}",
+            file.display()
+        );
     }
+}
+
+// @REQ-SEC-007
+#[test]
+fn zero_shell_execution_policy_holds() {
+    workspace_enforces_no_unsafe_and_supply_chain_policies();
 }

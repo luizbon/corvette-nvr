@@ -1,4 +1,7 @@
-//! Zero-trust credential protection and URL redaction primitives for Corvette NVR.
+//! Zero-trust credential protection, path confinement, SSRF guards, and URL redaction.
+
+pub mod path_guard;
+pub mod ssrf;
 
 use std::borrow::Cow;
 use std::fmt;
@@ -7,6 +10,9 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 use zeroize::{Zeroize, ZeroizeOnDrop};
+
+pub use path_guard::confine_relative_path;
+pub use ssrf::{SsrfPolicy, validate_ip, validate_outbound_host};
 
 /// Errors produced when validating or parsing security-sensitive inputs.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -17,6 +23,12 @@ pub enum SecurityError {
     /// URL failed structural or safety validation.
     #[error("invalid url: {0}")]
     InvalidUrl(String),
+    /// Relative path escaped or attempted traversal outside the confined root.
+    #[error("path traversal rejected: {0}")]
+    PathTraversal(String),
+    /// Outbound host or IP address was blocked by the SSRF policy.
+    #[error("outbound target blocked by SSRF policy: {0}")]
+    SsrfBlocked(String),
 }
 
 /// Secret string wrapper that zeroises memory on drop and redacts all formatting.

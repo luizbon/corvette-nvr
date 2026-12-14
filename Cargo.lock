@@ -93,6 +93,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "corvette-media"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "corvette-domain",
+ "serde",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "corvette-nvr"
 version = "0.1.0"
 dependencies = [
