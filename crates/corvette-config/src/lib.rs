@@ -6,6 +6,7 @@ mod yaml;
 pub use yaml::{MAX_CONFIG_BYTES, read_config_text};
 
 use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
 
 use corvette_domain::{CameraId, DomainError, StreamRole};
 use corvette_security::RedactedUrl;
@@ -61,6 +62,14 @@ pub enum ConfigError {
     },
     #[error("motion requires contour_area > 0 and lightning_threshold in 1..=100")]
     InvalidMotion,
+    /// Object filter bounds are non-finite, out of range, or inverted.
+    #[error("'{scope}' has an invalid object filter for label '{label}'")]
+    InvalidObjectFilter {
+        /// Scope (`global` or camera identifier).
+        scope: String,
+        /// Filter label.
+        label: String,
+    },
     /// Snapshot quality out of allowed `1..=100` range.
     #[error("{scope} has invalid snapshot quality {quality} (expected 1..=100)")]
     InvalidSnapshotQuality {
@@ -280,7 +289,7 @@ fn privacy_switch(entity: &str) -> bool {
 }
 
 /// Top-level Corvette NVR configuration.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CorvetteConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ha_privacy: Option<HaPrivacy>,
@@ -299,6 +308,9 @@ pub struct CorvetteConfig {
     /// Global defaults inherited by all cameras unless overridden.
     #[serde(default)]
     pub defaults: GlobalDefaultsConfig,
+    /// Global object filter defaults, merged into every camera (Frigate-compatible shape).
+    #[serde(default)]
+    pub objects: ObjectsConfig,
     /// Named camera configurations keyed by validated camera ID.
     #[serde(default)]
     pub cameras: BTreeMap<String, CameraConfig>,
@@ -426,6 +438,80 @@ impl Default for SnapshotDefaults {
     }
 }
 
+/// Normalised detection bounds for one label before tracking.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ObjectFilterConfig {
+    /// Minimum normalised bbox area (`0.0..=1.0` of the detect frame).
+    #[serde(default)]
+    pub min_area: Option<f32>,
+    /// Maximum normalised bbox area (`0.0..=1.0` of the detect frame).
+    #[serde(default)]
+    pub max_area: Option<f32>,
+    /// Minimum bbox aspect ratio (width over height).
+    #[serde(default)]
+    pub min_ratio: Option<f32>,
+    /// Maximum bbox aspect ratio (width over height).
+    #[serde(default)]
+    pub max_ratio: Option<f32>,
+    /// Minimum detection confidence (`0.0..=1.0`).
+    #[serde(default)]
+    pub min_score: Option<f32>,
+}
+
+/// Per-label object filters; area bounds are frame-normalised fractions, not pixels.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ObjectsConfig {
+    /// Filters keyed by detection label.
+    #[serde(default)]
+    pub filters: BTreeMap<String, ObjectFilterConfig>,
+}
+
+/// Field-by-field merge of camera overrides over global filters (Frigate `merge_configs` semantics).
+fn merge_objects(global: &ObjectsConfig, camera: &ObjectsConfig) -> ObjectsConfig {
+    let mut merged = global.clone();
+    for (label, camera_override) in &camera.filters {
+        let entry = merged.filters.entry(label.clone()).or_default();
+        entry.min_area = camera_override.min_area.or(entry.min_area);
+        entry.max_area = camera_override.max_area.or(entry.max_area);
+        entry.min_ratio = camera_override.min_ratio.or(entry.min_ratio);
+        entry.max_ratio = camera_override.max_ratio.or(entry.max_ratio);
+        entry.min_score = camera_override.min_score.or(entry.min_score);
+    }
+    merged
+}
+
+fn bound_ok(value: Option<f32>, bounds: RangeInclusive<f32>) -> bool {
+    match value {
+        Some(v) => v.is_finite() && bounds.contains(&v),
+        None => true,
+    }
+}
+
+fn bounds_ordered(low: Option<f32>, high: Option<f32>) -> bool {
+    low.is_none() || high.is_none() || low <= high
+}
+
+fn validate_objects(scope: &str, objects: &ObjectsConfig) -> Result<(), ConfigError> {
+    for (label, filter) in &objects.filters {
+        let valid = bound_ok(filter.min_area, 0.0..=1.0)
+            && bound_ok(filter.max_area, 0.0..=1.0)
+            && bound_ok(filter.min_ratio, 0.0..=f32::MAX)
+            && bound_ok(filter.max_ratio, 0.0..=f32::MAX)
+            && bound_ok(filter.min_score, 0.0..=1.0)
+            && bounds_ordered(filter.min_area, filter.max_area)
+            && bounds_ordered(filter.min_ratio, filter.max_ratio);
+        if !valid {
+            return Err(ConfigError::InvalidObjectFilter {
+                scope: scope.to_owned(),
+                label: label.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Named profile metadata.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ProfileDefinition {
@@ -435,7 +521,7 @@ pub struct ProfileDefinition {
 }
 
 /// Per-camera configuration supporting both native `streams` and Frigate `ffmpeg.inputs`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CameraConfig {
     /// Whether the camera is enabled.
     #[serde(default = "default_true")]
@@ -453,6 +539,9 @@ pub struct CameraConfig {
     pub masks: corvette_tracking::Masks,
     #[serde(default)]
     pub zones: corvette_tracking::Zones,
+    /// Per-label object filters for this camera, merged over the global set.
+    #[serde(default)]
+    pub objects: ObjectsConfig,
     pub stationary: Option<corvette_tracking::Stationary>,
     /// Native Corvette stream inputs.
     #[serde(default)]
@@ -519,7 +608,7 @@ pub struct CameraProfileOverride {
 }
 
 /// Resolved effective runtime state for a camera after applying defaults and any active profile.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct EffectiveCameraConfig {
     /// Validated camera identifier.
     pub id: CameraId,
@@ -532,6 +621,8 @@ pub struct EffectiveCameraConfig {
     pub motion: corvette_tracking::Motion,
     pub masks: corvette_tracking::Masks,
     pub zones: corvette_tracking::Zones,
+    /// Effective per-label filters (global defaults merged with camera overrides).
+    pub objects: ObjectsConfig,
     pub stationary: Option<corvette_tracking::Stationary>,
     /// Effective stream inputs.
     pub streams: Vec<StreamInputConfig>,
@@ -543,6 +634,26 @@ pub struct EffectiveCameraConfig {
     pub record: RecordDefaults,
     /// Effective snapshot policy.
     pub snapshots: SnapshotDefaults,
+}
+
+impl EffectiveCameraConfig {
+    /// Tracker bounds for `label`; unfiltered bounds when the label has no entry.
+    ///
+    /// # Errors
+    /// [`ConfigError::InvalidObjectFilter`] if merged bounds are invalid; configs
+    /// accepted by [`CorvetteConfig::from_yaml_str`] are validated at parse time.
+    pub fn tracker_filter(&self, label: &str) -> Result<corvette_tracking::Filter, ConfigError> {
+        let entry = self.objects.filters.get(label).cloned().unwrap_or_default();
+        corvette_tracking::Filter::new(
+            entry.min_area.unwrap_or(0.0)..=entry.max_area.unwrap_or(1.0),
+            entry.min_ratio.unwrap_or(0.0)..=entry.max_ratio.unwrap_or(f32::MAX),
+            entry.min_score.unwrap_or(0.0),
+        )
+        .map_err(|_| ConfigError::InvalidObjectFilter {
+            scope: self.id.as_str().to_owned(),
+            label: label.to_owned(),
+        })
+    }
 }
 
 impl CorvetteConfig {
@@ -581,6 +692,7 @@ impl CorvetteConfig {
             motion: cam.motion,
             masks: cam.masks.clone(),
             zones: cam.zones.clone(),
+            objects: merge_objects(&self.objects, &cam.objects),
             stationary: cam.stationary,
             streams: cam.streams.clone(),
             detect_fps: override_cfg.and_then(|o| o.detect_fps).unwrap_or(base_fps),
@@ -634,6 +746,7 @@ impl CorvetteConfig {
         }
         validate_fps("global", self.defaults.detect.fps)?;
         validate_snapshot_quality("global", self.defaults.snapshots.quality)?;
+        validate_objects("global", &self.objects)?;
 
         if let Some(active) = &self.active_profile
             && !self.profiles.contains_key(active)
@@ -645,6 +758,7 @@ impl CorvetteConfig {
             CameraId::new(name)?;
             import_frigate_inputs(name, cam)?;
             validate_camera(name, cam, &self.profiles)?;
+            validate_objects(name, &merge_objects(&self.objects, &cam.objects))?;
         }
         Ok(())
     }
