@@ -115,7 +115,7 @@ pub fn is_allowed_secret_key(key: &str) -> bool {
 }
 
 /// Parsed configuration alongside its original template preserving `${...}` placeholders.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedConfigTemplate {
     /// Original YAML template with `${...}` placeholders intact for safe disk persistence.
     pub template_yaml: String,

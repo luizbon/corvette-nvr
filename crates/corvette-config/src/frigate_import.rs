@@ -7,8 +7,8 @@ use serde::Deserialize;
 
 use crate::{
     CameraConfig, CameraProfileOverride, ConfigError, CorvetteConfig, DetectDefaults,
-    FrigateFfmpegConfig, GlobalDefaultsConfig, ProfileDefinition, RecordDefaults, SnapshotDefaults,
-    is_forbidden_stream_scheme,
+    FrigateFfmpegConfig, GlobalDefaultsConfig, ObjectFilterConfig, ObjectsConfig,
+    ProfileDefinition, RecordDefaults, SnapshotDefaults, is_forbidden_stream_scheme,
 };
 
 /// Severity of a Frigate configuration migration diagnostic.
@@ -32,7 +32,7 @@ pub struct ImportDiagnostic {
 }
 
 /// Result returned by [`import_frigate_yaml`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ImportReport {
     /// Normalised and validated Corvette configuration.
     pub config: CorvetteConfig,
@@ -48,6 +48,8 @@ struct RawFrigateConfig {
     go2rtc: Option<RawGo2Rtc>,
     #[serde(default)]
     detect: Option<RawDetect>,
+    #[serde(default)]
+    objects: Option<RawObjects>,
     #[serde(default)]
     record: Option<RawRecord>,
     #[serde(default)]
@@ -138,6 +140,28 @@ struct RawUi {
     strftime_fmt: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+struct RawObjects {
+    #[serde(default)]
+    filters: BTreeMap<String, RawObjectFilter>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct RawObjectFilter {
+    #[serde(default)]
+    min_area: Option<f32>,
+    #[serde(default)]
+    max_area: Option<f32>,
+    #[serde(default)]
+    min_ratio: Option<f32>,
+    #[serde(default)]
+    max_ratio: Option<f32>,
+    #[serde(default)]
+    min_score: Option<f32>,
+    #[serde(default)]
+    threshold: Option<f32>,
+}
+
 #[derive(Debug, Default, Deserialize)]
 struct RawFrigateCamera {
     #[serde(default = "default_true")]
@@ -146,6 +170,8 @@ struct RawFrigateCamera {
     ffmpeg: Option<FrigateFfmpegConfig>,
     #[serde(default)]
     detect: Option<RawDetect>,
+    #[serde(default)]
+    objects: Option<RawObjects>,
     #[serde(default)]
     record: Option<RawRecord>,
     #[serde(default)]
@@ -178,9 +204,20 @@ pub fn import_frigate_yaml(
     collect_global_diagnostics(&raw, host_tier, &mut diagnostics);
 
     let defaults = build_global_defaults(&raw, host_tier);
+    let global_objects = to_objects(
+        &raw.objects,
+        raw.detect.as_ref(),
+        "global",
+        &mut diagnostics,
+    );
     let mut cameras = BTreeMap::new();
     for (name, raw_cam) in raw.cameras {
-        let cam = convert_camera(raw_cam, &mut diagnostics);
+        let cam = convert_camera(
+            name.as_str(),
+            raw_cam,
+            raw.detect.as_ref(),
+            &mut diagnostics,
+        );
         cameras.insert(name, cam);
     }
 
@@ -193,6 +230,7 @@ pub fn import_frigate_yaml(
         https: None,
         storage: Default::default(),
         defaults,
+        objects: global_objects,
         cameras,
         profiles: raw.profiles,
         active_profile: None,
@@ -319,8 +357,72 @@ fn convert_snapshots(raw: Option<&RawSnapshots>) -> SnapshotDefaults {
     out
 }
 
+fn frame_pixels(detect: Option<&RawDetect>) -> Option<f32> {
+    let d = detect?;
+    Some(d.width? as f32 * d.height? as f32)
+}
+
+fn normalise_area(
+    value: f32,
+    pixels: Option<f32>,
+    path: &str,
+    diagnostics: &mut Vec<ImportDiagnostic>,
+) -> Option<f32> {
+    if value < 1.0 {
+        return Some(value);
+    }
+    let Some(px) = pixels else {
+        diagnostics.push(ImportDiagnostic {
+            severity: DiagnosticSeverity::Warning,
+            path: path.to_owned(),
+            message:
+                "pixel area bounds require detect.width and detect.height to normalise; ignored"
+                    .to_owned(),
+        });
+        return None;
+    };
+    Some(value / px)
+}
+
+fn to_objects(
+    raw: &Option<RawObjects>,
+    detect: Option<&RawDetect>,
+    scope: &str,
+    diagnostics: &mut Vec<ImportDiagnostic>,
+) -> ObjectsConfig {
+    let mut out = ObjectsConfig::default();
+    let pixels = frame_pixels(detect);
+    for (label, filter) in raw.as_ref().map(|o| o.filters.clone()).unwrap_or_default() {
+        let path = format!("{scope}.objects.filters.{label}");
+        if filter.threshold.is_some() && filter.min_score.is_none() {
+            diagnostics.push(ImportDiagnostic {
+                severity: DiagnosticSeverity::Info,
+                path: format!("{path}.threshold"),
+                message: "Frigate detector threshold is mapped to min_score".to_owned(),
+            });
+        }
+        out.filters.insert(
+            label.clone(),
+            ObjectFilterConfig {
+                min_area: filter.min_area.and_then(|v| {
+                    normalise_area(v, pixels, &format!("{path}.min_area"), diagnostics)
+                }),
+                max_area: filter.max_area.and_then(|v| {
+                    normalise_area(v, pixels, &format!("{path}.max_area"), diagnostics)
+                }),
+                min_ratio: filter.min_ratio,
+                max_ratio: filter.max_ratio,
+                min_score: filter.min_score.or(filter.threshold),
+            },
+        );
+    }
+    out
+}
+
 fn convert_camera(
+    name: &str,
     raw_cam: RawFrigateCamera,
+    global_detect: Option<&RawDetect>,
     diagnostics: &mut Vec<ImportDiagnostic>,
 ) -> CameraConfig {
     if let Some(snap) = &raw_cam.snapshots
@@ -356,6 +458,12 @@ fn convert_camera(
         motion: Default::default(),
         masks: Default::default(),
         zones: Default::default(),
+        objects: to_objects(
+            &raw_cam.objects,
+            raw_cam.detect.as_ref().or(global_detect),
+            name,
+            diagnostics,
+        ),
         stationary: None,
         streams: Vec::new(),
         ffmpeg: raw_cam.ffmpeg,
