@@ -551,6 +551,8 @@ mod tests {
         worker.abort();
         assert_eq!(final_stats.dropped, 2);
         assert_eq!(final_stats.errors, 0);
+        assert_eq!(final_stats.backend, Some(DecodeBackend::Cpu));
+        assert!(!final_stats.fallback);
         assert_eq!(final_stats.keyframe_frames, 1);
         assert_eq!(final_stats.inter_frames, 1);
         assert!(final_stats.keyframe_decode_us > 0);

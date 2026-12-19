@@ -402,25 +402,32 @@ mod tests {
             payload.extend_from_slice(&(nal.len() as u32).to_be_bytes());
             payload.extend_from_slice(nal);
         }
+        let sps = STANDARD
+            .decode("Z0LACtkJbARAAAADAEAAAAMBA8SJkg==")
+            .expect("sps");
+        let pps = STANDARD.decode("aMuDyyA=").expect("pps");
         let with_params =
             build_annex_b_access_unit(&stream, &payload, true).expect("annex-b with params");
-        assert!(with_params.starts_with(&[0, 0, 0, 1]));
-        assert_eq!(
-            with_params
-                .windows(4)
-                .filter(|w| *w == [0, 0, 0, 1])
-                .count(),
-            3
-        );
+        let mut expected_h264 = Vec::new();
+        for nal in [sps.as_slice(), pps.as_slice(), idr.as_slice()] {
+            expected_h264.extend_from_slice(&[0, 0, 0, 1]);
+            expected_h264.extend_from_slice(nal);
+        }
+        assert_eq!(with_params, expected_h264);
+
         let without_params =
             build_annex_b_access_unit(&stream, &payload, false).expect("annex-b slice only");
-        assert_eq!(
-            without_params
-                .windows(4)
-                .filter(|w| *w == [0, 0, 0, 1])
-                .count(),
-            1
-        );
+        let mut expected_slice = vec![0, 0, 0, 1];
+        expected_slice.extend_from_slice(&idr);
+        assert_eq!(without_params, expected_slice);
+
+        // Invalid avcC (length_size != 4 or wrong SPS count) must fail parameter extraction.
+        let mut bad_avcc = stream.descriptor.extradata.to_vec();
+        bad_avcc[4] = 0xfe;
+        assert!(super::super::avc_parameter_sets(&bad_avcc).is_none());
+        let mut zero_sps = stream.descriptor.extradata.to_vec();
+        zero_sps[5] = 0xe0;
+        assert!(super::super::avc_parameter_sets(&zero_sps).is_none());
         // Non-slice only payload must be rejected.
         let mut sei_only = (sei.len() as u32).to_be_bytes().to_vec();
         sei_only.extend_from_slice(&sei);
@@ -459,7 +466,12 @@ mod tests {
         hevc_payload.extend_from_slice(&hevc_idr);
         let hevc_au =
             build_annex_b_access_unit(&hevc_stream, &hevc_payload, true).expect("hevc annex-b");
-        assert_eq!(hevc_au.windows(4).filter(|w| *w == [0, 0, 0, 1]).count(), 4);
+        let mut expected_hevc = Vec::new();
+        for nal in [&vps, &sps, &pps, &hevc_idr] {
+            expected_hevc.extend_from_slice(&[0, 0, 0, 1]);
+            expected_hevc.extend_from_slice(nal);
+        }
+        assert_eq!(hevc_au, expected_hevc);
     }
 
     // @REQ-ING-003 @REQ-SEC-009
@@ -540,6 +552,8 @@ mod tests {
         assert_eq!(pics[0].chroma, Some([vec![20; 16 * 16], vec![20; 16 * 16]]));
         assert!(!pics[1].is_keyframe);
         assert_eq!(pics[1].luma.pts_us, 200_000);
+        assert_eq!(pics[1].luma.y, vec![30; 32 * 32]);
+        assert_eq!(pics[1].chroma, Some([vec![30; 16 * 16], vec![30; 16 * 16]]));
         assert!(Arc::ptr_eq(
             &pics[0].luma.generation,
             &pics[1].luma.generation
@@ -548,7 +562,15 @@ mod tests {
         let calls = log.lock().expect("calls");
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[0].1, 0);
+        assert_eq!(
+            calls[0].0.windows(4).filter(|w| *w == [0, 0, 0, 1]).count(),
+            3
+        );
         assert_eq!(calls[1].1, 1);
+        assert_eq!(
+            calls[1].0.windows(4).filter(|w| *w == [0, 0, 0, 1]).count(),
+            1
+        );
     }
 
     // @REQ-ING-003
@@ -560,13 +582,18 @@ mod tests {
         let stream = h264_stream();
         let mut decoder = VideoDecoder::with_opener(DecodeBackend::Vaapi, open_fail);
         let pics = decoder
-            .push_pictures(&h264_packet(Some(stream), 500_000, true, IDR_B64))
+            .push_pictures(&h264_packet(Some(stream.clone()), 500_000, true, IDR_B64))
             .expect("fallback decode");
         assert_eq!(decoder.active_backend(), DecodeBackend::Cpu);
         assert!(decoder.is_fallback());
         assert_eq!(pics.len(), 1);
         assert!(pics[0].is_keyframe);
         assert_eq!((pics[0].luma.stride, pics[0].luma.height), (32, 32));
+        let p_pics = decoder
+            .push_pictures(&h264_packet(Some(stream), 600_000, false, P_B64))
+            .expect("cpu p-frame after fallback");
+        assert_eq!(p_pics.len(), 1);
+        assert!(!p_pics[0].is_keyframe);
     }
 
     // @REQ-ING-003 @REQ-SEC-009

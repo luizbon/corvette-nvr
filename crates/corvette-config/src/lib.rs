@@ -1276,6 +1276,8 @@ fn hwaccel_defaults_to_cpu_and_requires_decode() {
         default_cfg.cameras["door"].hwaccel,
         corvette_domain::DecodeBackend::Cpu
     );
+    assert_eq!(corvette_domain::DecodeBackend::Cpu.as_str(), "cpu");
+    assert_eq!(corvette_domain::DecodeBackend::Vaapi.as_str(), "vaapi");
 
     let err = CorvetteConfig::from_yaml_str(
         "cameras:\n  door:\n    hwaccel: vaapi\n    streams: [{url: 'rtsp://192.0.2.1/video', roles: [detect]}]\n",
