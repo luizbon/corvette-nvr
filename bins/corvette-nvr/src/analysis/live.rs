@@ -213,10 +213,10 @@ mod tests {
         for i in 0..4 {
             send(&bus, &video, i);
             let packet = sub.recv().await.expect("packet");
-            let Some(mut crop) = session
+            let crops = session
                 .decode(&packet, plan.motion, &mut stats)
-                .expect("picture")
-            else {
+                .expect("picture");
+            let Some(mut crop) = crops.into_iter().next() else {
                 continue;
             };
             if i == 1 {

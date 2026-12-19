@@ -63,6 +63,8 @@ pub enum ConfigError {
     InvalidMotion,
     #[error("mobilenet requires decode: true")]
     MobileNetWithoutDecode,
+    #[error("hwaccel requires decode: true")]
+    HwAccelWithoutDecode,
     /// Snapshot quality out of allowed `1..=100` range.
     #[error("{scope} has invalid snapshot quality {quality} (expected 1..=100)")]
     InvalidSnapshotQuality {
@@ -477,6 +479,9 @@ pub struct CameraConfig {
     /// Opt into software decoding of the detect role.
     #[serde(default)]
     pub decode: bool,
+    /// Preferred video decode backend when `decode` is enabled.
+    #[serde(default)]
+    pub hwaccel: corvette_domain::DecodeBackend,
     /// Opt into the shared, pinned CPU object detector on motion samples.
     #[serde(default)]
     pub mobilenet: bool,
@@ -563,6 +568,8 @@ pub struct EffectiveCameraConfig {
     pub privacy_hold: bool,
     /// Software decode enabled explicitly.
     pub decode: bool,
+    /// Preferred video decode backend.
+    pub hwaccel: corvette_domain::DecodeBackend,
     pub mobilenet: bool,
     pub motion: corvette_tracking::Motion,
     pub masks: corvette_tracking::Masks,
@@ -613,6 +620,7 @@ impl CorvetteConfig {
             enabled: override_cfg.and_then(|o| o.enabled).unwrap_or(cam.enabled),
             privacy_hold: cam.privacy_hold,
             decode: cam.decode,
+            hwaccel: cam.hwaccel,
             mobilenet: cam.mobilenet,
             motion: cam.motion,
             masks: cam.masks.clone(),
@@ -746,6 +754,9 @@ fn validate_camera(
     }
     if cam.mobilenet && !cam.decode {
         return Err(ConfigError::MobileNetWithoutDecode);
+    }
+    if cam.hwaccel != corvette_domain::DecodeBackend::Cpu && !cam.decode {
+        return Err(ConfigError::HwAccelWithoutDecode);
     }
     if let Some(fps) = cam.detect_fps {
         validate_fps(name, fps)?;
@@ -1251,4 +1262,42 @@ mqtt_privacy:
         }
     }
     Ok(())
+}
+
+// @REQ-ING-003
+#[test]
+fn hwaccel_defaults_to_cpu_and_requires_decode() {
+    let default_cfg = CorvetteConfig::from_yaml_str(
+        "cameras:\n  door:\n    streams: [{url: 'rtsp://192.0.2.1/video', roles: [detect]}]\n",
+    )
+    .expect("default config");
+    assert_eq!(
+        default_cfg.cameras["door"].hwaccel,
+        corvette_domain::DecodeBackend::Cpu
+    );
+
+    let err = CorvetteConfig::from_yaml_str(
+        "cameras:\n  door:\n    hwaccel: vaapi\n    streams: [{url: 'rtsp://192.0.2.1/video', roles: [detect]}]\n",
+    )
+    .expect_err("hwaccel without decode must fail");
+    assert!(matches!(err, ConfigError::HwAccelWithoutDecode));
+
+    let ok = CorvetteConfig::from_yaml_str(
+        "cameras:\n  door:\n    decode: true\n    hwaccel: vaapi\n    streams: [{url: 'rtsp://192.0.2.1/video', roles: [detect]}]\n",
+    )
+    .expect("hwaccel with decode");
+    let eff = ok
+        .effective_camera_state(&CameraId::new("door").expect("id"))
+        .expect("effective");
+    assert_eq!(eff.hwaccel, corvette_domain::DecodeBackend::Vaapi);
+
+    let imported = import_frigate_yaml(
+        "cameras:\n  door:\n    ffmpeg:\n      inputs:\n        - path: rtsp://192.0.2.1/video\n          roles: [detect]\n",
+        corvette_domain::HardwareTier::EcoLegacy,
+    )
+    .expect("import");
+    assert_eq!(
+        imported.config.cameras["door"].hwaccel,
+        corvette_domain::DecodeBackend::Cpu
+    );
 }

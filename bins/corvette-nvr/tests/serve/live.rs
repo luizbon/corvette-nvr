@@ -304,6 +304,9 @@ async fn optional_aac_uses_one_rtsp_session_without_entering_the_video_recorder(
 #[path = "privacy.rs"]
 mod privacy;
 
+#[path = "hd1080p15.rs"]
+mod hd1080p15;
+
 // @REQ-ING-003 @REQ-ING-006 @REQ-STR-001 @REQ-ING-002 @REQ-MOT-001
 #[tokio::test]
 async fn cpu_decode_requires_opt_in_and_is_independent_of_recording() {
@@ -371,6 +374,10 @@ async fn decode_source(roles: &str, masked: bool) {
         assert!(tokio::time::Instant::now() < deadline, "idle: {door}");
         if door["eco_skipped"] == 1 {
             assert_eq!(door["decoded_frames"], 1);
+            assert_eq!(door["keyframe_frames"], 1);
+            assert_eq!(door["inter_frames"], 0);
+            assert_eq!(door["decode_backend"], "cpu");
+            assert_eq!(door["decode_fallback"], false);
             assert_eq!(door["motion_frames"], 0);
             assert_eq!(door["status"], "online");
             assert_eq!(door["decode_errors"], 0);
@@ -401,6 +408,9 @@ async fn decode_source(roles: &str, masked: bool) {
             }
             if door["decoded_frames"] == 3 {
                 assert!(!masked);
+                assert_eq!(door["keyframe_frames"], 2);
+                assert_eq!(door["inter_frames"], 1);
+                assert!(door["motion_us"].as_u64().expect("motion_us") > 0);
                 assert_eq!(door["detection_regions"], 1);
                 assert_eq!(door["motion_frames"], 1);
                 assert_eq!(door["motion_samples"], 3);
@@ -488,8 +498,15 @@ async fn mobilenet_runs_on_shared_rtsp_without_changing_recording() {
             assert_eq!(door["inference_errors"], 0, "{door}");
             if door["inference_runs"] == 1 {
                 assert_eq!(door["decode_dropped"], 0, "{door}");
+                assert_eq!(door["decode_backend"], "cpu");
+                assert_eq!(door["decode_fallback"], false);
                 assert!(door["model_load_us"].as_u64().expect("load") > 1);
-                for field in ["decode_us", "decode_wait_us"] {
+                for field in [
+                    "decode_us",
+                    "keyframe_decode_us",
+                    "motion_us",
+                    "decode_wait_us",
+                ] {
                     assert!(door[field].as_u64().expect("duration") > 0, "{door}");
                 }
                 assert_eq!(door["inference_busy"], 0);
@@ -508,12 +525,128 @@ async fn mobilenet_runs_on_shared_rtsp_without_changing_recording() {
             "detections",
             "model_load_us",
             "decode_us",
+            "keyframe_decode_us",
+            "inter_decode_us",
+            "motion_us",
+            "keyframe_frames",
+            "inter_frames",
             "decode_wait_us",
         ] {
             assert_eq!(stats["cameras"]["door"][key], 0);
         }
+        assert_eq!(stats["cameras"]["door"]["decode_backend"], "none");
+        assert_eq!(stats["cameras"]["door"]["decode_fallback"], false);
         server.stop(Signal::TERM, true).await;
     })
     .await
     .expect("inference deadline");
+}
+
+// @REQ-ING-002 @REQ-ING-003 @REQ-REC-001 @REQ-MOT-001
+#[tokio::test]
+async fn hd_1080p_inter_frame_separates_decode_motion_skips_and_recording() {
+    timeout(Duration::from_secs(30), async {
+        let root = tempfile::tempdir().expect("root");
+        let main = listener().await;
+        let path = root.path().join("config.yml");
+        let client = fixture(root.path(), |port| {
+            config(port, main.local_addr().expect("main"), "")
+                .replace(
+                    "detect_fps: 7",
+                    "decode: true\n    hwaccel: vaapi\n    detect_fps: 1\n    motion: {threshold: 8}",
+                )
+                .replace("[record]", "[record,detect]")
+        })
+        .await;
+        bootstrap(&path, PASSWORD, true);
+        let server = client.start(&path).await;
+        let cookie = client.session().await;
+        let mut rest = client.rest().await;
+
+        let mut active = rtsp::open(&main, hd1080p15::FORMAT).await.into_inner();
+        // GOP 1: black 1080p IDR + two P-frames at 15 fps (6000 ticks/frame at 90 kHz).
+        let gop1 = [
+            (0, hd1080p15::BLACK_IDR, true),
+            (1, hd1080p15::BLACK_P1, true),
+            (2, hd1080p15::BLACK_P2, true),
+        ];
+        rtsp::send_units_at_rate(&mut active, &gop1, 1, 6_000).await;
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let stats = rest.get("stats", &cookie, 200).await;
+            let door = &stats["cameras"]["door"];
+            assert!(tokio::time::Instant::now() < deadline, "1080p idle: {door}");
+            if door["eco_skipped"] == 2 {
+                assert_eq!(door["keyframe_frames"], 1);
+                assert_eq!(door["inter_frames"], 0);
+                assert_eq!(door["decoded_frames"], 1);
+                assert!(door["keyframe_decode_us"].as_u64().expect("kf_us") > 0);
+                assert_eq!(door["inter_decode_us"], 0);
+                assert_eq!(door["motion_frames"], 0);
+                assert_eq!(door["decode_errors"], 0);
+                assert_eq!(door["decode_dropped"], 0);
+                if cfg!(not(target_os = "linux")) {
+                    assert_eq!(door["decode_backend"], "cpu");
+                    assert_eq!(door["decode_fallback"], true);
+                }
+                break;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+
+        // GOP 2 (2.0 s later at 15 fps, rotating the 2 s recording segment): white square IDR wakes Eco burst, followed by two P-frames.
+        let gop2 = [
+            (30, hd1080p15::MOTION_IDR, true),
+            (31, hd1080p15::MOTION_P1, true),
+            (32, hd1080p15::MOTION_P2, true),
+        ];
+        rtsp::send_units_at_rate(&mut active, &gop2, 4, 6_000).await;
+
+        loop {
+            let stats = rest.get("stats", &cookie, 200).await;
+            let door = &stats["cameras"]["door"];
+            assert!(tokio::time::Instant::now() < deadline, "1080p burst: {door}");
+            if door["inter_frames"].as_u64().expect("inter") >= 2 {
+                assert_eq!(door["keyframe_frames"], 2);
+                assert_eq!(door["decoded_frames"], 4);
+                assert_eq!(door["eco_skipped"], 2);
+                assert!(door["keyframe_decode_us"].as_u64().expect("kf_us") > 0);
+                assert!(door["inter_decode_us"].as_u64().expect("inter_us") > 0);
+                assert!(door["motion_us"].as_u64().expect("motion_us") > 0);
+                assert!(door["decode_wait_us"].as_u64().expect("wait_us") > 0);
+                assert!(door["motion_frames"].as_u64().expect("motion") >= 1);
+                assert!(door["detection_regions"].as_u64().expect("regions") >= 1);
+                assert_eq!(door["inference_runs"], 0);
+                assert_eq!(door["decode_errors"], 0);
+                assert_eq!(door["decode_dropped"], 0);
+                break;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+
+        // Original encoded 1080p P-frame bytes must be preserved on the recording path.
+        assert_recorded_unit(root.path(), hd1080p15::BLACK_P1).await;
+
+        rest.call("PUT", "door/privacy", &cookie, 204).await;
+        let stats = rest.get("stats", &cookie, 200).await;
+        let door = &stats["cameras"]["door"];
+        assert_eq!(door["decode_backend"], "none");
+        assert_eq!(door["decode_fallback"], false);
+        for key in [
+            "decoded_frames",
+            "keyframe_frames",
+            "inter_frames",
+            "keyframe_decode_us",
+            "inter_decode_us",
+            "motion_us",
+            "eco_skipped",
+            "motion_frames",
+        ] {
+            assert_eq!(door[key], 0, "{key}: {door}");
+        }
+        server.stop(Signal::TERM, true).await;
+    })
+    .await
+    .expect("1080p inter-frame deadline");
 }

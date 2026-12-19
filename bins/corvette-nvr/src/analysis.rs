@@ -3,11 +3,11 @@
 pub(crate) mod live;
 use corvette_api::DecodeStats;
 use corvette_config::EffectiveCameraConfig;
-use corvette_domain::HardwareTier;
+use corvette_domain::{DecodeBackend, HardwareTier};
 use corvette_inference::Feedback;
 use corvette_media::{
     EncodedPacket, PacketSubscription, VideoStream,
-    decode::{CpuDecoder, Luma},
+    decode::{Luma, VideoDecoder},
 };
 use corvette_tracking::{Detector, Masks, Motion, Schedule};
 use std::{sync::Arc, time::Instant};
@@ -25,6 +25,7 @@ pub(crate) struct Plan {
     pub(crate) controls: Option<corvette_api::MqttCamera>,
     eco: bool,
     fps: u8,
+    hwaccel: DecodeBackend,
 }
 impl Plan {
     pub(crate) fn new(
@@ -43,12 +44,13 @@ impl Plan {
             controls: None,
             eco: tier == HardwareTier::EcoLegacy || cam.eco_keyframe_idle,
             fps: cam.detect_fps,
+            hwaccel: cam.hwaccel,
         }
     }
 
     fn session(&self) -> Session {
         Session {
-            decoder: CpuDecoder::default(),
+            decoder: VideoDecoder::new(self.hwaccel),
             feedback: Feedback {
                 schedule: Schedule::new(self.eco, self.fps),
                 tracker: None,
@@ -63,7 +65,10 @@ impl Plan {
 
     pub(crate) async fn run(self, sub: PacketSubscription) {
         let mut state = self.session();
-        let mut stats = DecodeStats::default();
+        let mut stats = DecodeStats {
+            backend: Some(state.decoder.active_backend()),
+            ..DecodeStats::default()
+        };
         #[cfg(unix)]
         if let Some(model) = &self.model {
             stats.model_load_us = model.load_us;
@@ -76,6 +81,8 @@ impl Plan {
             if dropped != stats.dropped || state.changed(&packet) {
                 state = self.session();
                 stats.dropped = dropped;
+                stats.backend = Some(state.decoder.active_backend());
+                stats.fallback = state.decoder.is_fallback();
             }
             state.source.clone_from(&packet.video);
             if !state.feedback.decode(packet.pts_us, packet.is_keyframe) {
@@ -90,24 +97,28 @@ impl Plan {
             let result = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
                 stats.decode_wait_us = elapsed(queued);
-                let crop = state.decode(&packet, policy, &mut stats)?;
-                Ok::<_, corvette_media::MediaError>((state, stats, crop))
+                let crops = state.decode(&packet, policy, &mut stats)?;
+                Ok::<_, corvette_media::MediaError>((state, stats, crops))
             })
             .await;
             match result {
-                Ok(Ok((next, counters, crop))) => {
+                Ok(Ok((next, counters, crops))) => {
                     state = next;
                     stats = counters;
                     #[cfg(unix)]
-                    if let (Some(model), Some(crop)) = (&self.model, crop) {
-                        model.submit(&mut state.jobs, crop, &self.masks, &mut stats);
+                    if let Some(model) = &self.model {
+                        for crop in crops {
+                            model.submit(&mut state.jobs, crop, &self.masks, &mut stats);
+                        }
                     }
                     #[cfg(not(unix))]
-                    let _ = crop;
+                    let _ = crops;
                 }
                 _ => {
                     state = self.session();
                     stats.errors += 1;
+                    stats.backend = Some(state.decoder.active_backend());
+                    stats.fallback = state.decoder.is_fallback();
                 }
             }
         }
@@ -115,7 +126,7 @@ impl Plan {
 }
 
 fn elapsed(start: Instant) -> u64 {
-    start.elapsed().as_micros() as u64
+    (start.elapsed().as_micros() as u64).max(1)
 }
 
 // Loss can occur while the decoder is running. Do not publish an old
@@ -140,7 +151,7 @@ struct Crop {
 }
 
 struct Session {
-    decoder: CpuDecoder,
+    decoder: VideoDecoder,
     feedback: Feedback,
     previous: Option<Arc<Luma>>,
     source: Option<Arc<VideoStream>>,
@@ -178,19 +189,40 @@ impl Session {
         packet: &EncodedPacket,
         policy: Motion,
         stats: &mut DecodeStats,
-    ) -> Result<Option<Crop>, corvette_media::MediaError> {
+    ) -> Result<Vec<Crop>, corvette_media::MediaError> {
         let start = Instant::now();
-        let Some(picture) = self.decoder.push_picture(packet)? else {
-            return Ok(None);
-        };
-        stats.decode_us = elapsed(start);
-        stats.frames += 1;
-        let area = self.observe(picture.luma, policy, stats);
-        Ok(area.zip(self.previous.as_ref()).map(|(area, frame)| Crop {
-            frame: frame.clone(),
-            chroma: picture.chroma,
-            area,
-        }))
+        let pictures = self.decoder.push_pictures(packet)?;
+        stats.backend = Some(self.decoder.active_backend());
+        stats.fallback = self.decoder.is_fallback();
+        if pictures.is_empty() {
+            return Ok(Vec::new());
+        }
+        let decode_us = elapsed(start);
+        stats.decode_us = decode_us;
+        if packet.is_keyframe {
+            stats.keyframe_decode_us = decode_us;
+        } else {
+            stats.inter_decode_us = decode_us;
+        }
+        let mut crops = Vec::new();
+        for picture in pictures {
+            stats.frames += 1;
+            if picture.is_keyframe {
+                stats.keyframe_frames += 1;
+            } else {
+                stats.inter_frames += 1;
+            }
+            if let Some(area) = self.observe(picture.luma, policy, stats)
+                && let Some(frame) = &self.previous
+            {
+                crops.push(Crop {
+                    frame: frame.clone(),
+                    chroma: picture.chroma,
+                    area,
+                });
+            }
+        }
+        Ok(crops)
     }
 
     fn observe(
@@ -208,20 +240,26 @@ impl Session {
         }
         let area = if let Some(prev) = &self.previous
             && Arc::ptr_eq(&prev.generation, &frame.generation)
-            && let Some(boxes) =
-                self.detector
-                    .compare(&prev.y, &frame.y, frame.stride, frame.height, policy)
         {
-            if !boxes.is_empty() {
-                self.feedback.schedule.motion(frame.pts_us);
-                stats.motion += 1;
-            }
-            let regions = self
-                .feedback
-                .regions((frame.stride, frame.height), (1, 1), boxes);
-            stats.regions += regions.len() as u64;
-            // One CPU pass per motion sample, covering every planned region.
-            regions.into_iter().reduce(corvette_tracking::Rect::union)
+            let start = Instant::now();
+            let area = self
+                .detector
+                .compare(&prev.y, &frame.y, frame.stride, frame.height, policy)
+                .map(|boxes| {
+                    if !boxes.is_empty() {
+                        self.feedback.schedule.motion(frame.pts_us);
+                        stats.motion += 1;
+                    }
+                    let regions =
+                        self.feedback
+                            .regions((frame.stride, frame.height), (1, 1), boxes);
+                    stats.regions += regions.len() as u64;
+                    // One CPU pass per motion sample, covering every planned region.
+                    regions.into_iter().reduce(corvette_tracking::Rect::union)
+                })
+                .unwrap_or(None);
+            stats.motion_us = elapsed(start);
+            area
         } else {
             None
         };
@@ -289,8 +327,8 @@ pub(crate) fn diagnostic(out: &mut impl std::io::Write) {
 mod tests {
     #![allow(clippy::expect_used)]
     use super::{
-        Arc, CpuDecoder, DecodeStats, Detector, Feedback, HardwareTier, JoinSet, Luma, Motion,
-        Plan, Schedule, Semaphore, Session, watch,
+        Arc, DecodeBackend, DecodeStats, Detector, Feedback, HardwareTier, JoinSet, Luma, Motion,
+        Plan, Schedule, Semaphore, Session, VideoDecoder, watch,
     };
     use corvette_config::CorvetteConfig;
     use corvette_domain::CameraId;
@@ -346,7 +384,7 @@ mod tests {
     #[test]
     fn first_frame_after_gap_is_a_fresh_reference() {
         let mut session = Session {
-            decoder: CpuDecoder::default(),
+            decoder: VideoDecoder::new(DecodeBackend::Cpu),
             feedback: Feedback {
                 schedule: Schedule::new(true, 5),
                 tracker: None,
@@ -428,5 +466,94 @@ mod tests {
             (final_stats.dropped, final_stats.frames, final_stats.skipped),
             (2, 0, 0)
         );
+    }
+
+    // @REQ-ING-003 @REQ-FND-003 @REQ-ING-002
+    #[tokio::test]
+    async fn inter_frame_queue_eviction_reports_drops_and_resets_references() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use corvette_media::{
+            EncodedPacket, MediaCodec, PacketBus, StreamDescriptor, VideoDimensions, VideoStream,
+        };
+
+        let id = CameraId::new("door").expect("id");
+        let bus = PacketBus::new(id.clone());
+        let sub = bus.subscribe_decode().expect("queue");
+        let cfg = CorvetteConfig::from_yaml_str(
+            "cameras: {door: {enabled: false, eco_keyframe_idle: false}}",
+        )
+        .expect("config");
+        let (tx, mut rx) = watch::channel(DecodeStats::default());
+        let plan = Plan::new(
+            &cfg.effective_camera_state(&id).expect("camera"),
+            HardwareTier::HighThroughput,
+            tx,
+            Arc::new(Semaphore::new(1)),
+        );
+
+        let sps = STANDARD
+            .decode("Z0LACtkJbARAAAADAEAAAAMBA8SJkg==")
+            .expect("sps");
+        let pps = STANDARD.decode("aMuDyyA=").expect("pps");
+        let mut extradata = vec![1, 66, 192, 10, 255, 225, 0, sps.len() as u8];
+        extradata.extend(sps);
+        extradata.extend([1, 0, pps.len() as u8]);
+        extradata.extend(pps);
+        let video = Arc::new(VideoStream {
+            parameters: None,
+            start_unix_us: 0,
+            descriptor: StreamDescriptor {
+                codec: MediaCodec::H264,
+                dimensions: Some(VideoDimensions::new(32, 32).expect("dims")),
+                clock_rate: 90_000,
+                extradata: extradata.into(),
+            },
+        });
+        let idr = STANDARD.decode("ZYiEBTyYoAA/vyddeA==").expect("idr");
+        let p = STANDARD.decode("QZo4CXlg").expect("p");
+        let frame_payload = |nal: &[u8]| {
+            let mut out = (nal.len() as u32).to_be_bytes().to_vec();
+            out.extend_from_slice(nal);
+            out.into()
+        };
+
+        // 6 packets into capacity-4 queue: evicts 2 packets (IDR0 + P1), leaving P2, P3, IDR4, P5.
+        // P2 and P3 must be discarded cleanly without errors until IDR4 establishes a fresh reference.
+        for (idx, is_keyframe, nal) in [
+            (0_i64, true, idr.as_slice()),
+            (1, false, p.as_slice()),
+            (2, false, p.as_slice()),
+            (3, false, p.as_slice()),
+            (4, true, idr.as_slice()),
+            (5, false, p.as_slice()),
+        ] {
+            let pkt = EncodedPacket {
+                camera_id: id.clone(),
+                role: corvette_domain::StreamRole::Detect,
+                codec: MediaCodec::H264,
+                video: Some(video.clone()),
+                pts_us: idx * 200_000,
+                dts_us: idx * 200_000,
+                is_keyframe,
+                payload: frame_payload(nal),
+            };
+            bus.publish(Arc::new(pkt));
+        }
+
+        let worker = tokio::spawn(plan.run(sub));
+        let final_stats = *tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            rx.wait_for(|s| s.frames == 2),
+        )
+        .await
+        .expect("decoder deadline")
+        .expect("worker");
+        worker.abort();
+        assert_eq!(final_stats.dropped, 2);
+        assert_eq!(final_stats.errors, 0);
+        assert_eq!(final_stats.keyframe_frames, 1);
+        assert_eq!(final_stats.inter_frames, 1);
+        assert!(final_stats.keyframe_decode_us > 0);
+        assert!(final_stats.inter_decode_us > 0);
     }
 }

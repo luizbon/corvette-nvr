@@ -29,9 +29,16 @@ fn stream_fps(frames: u64, pts_us: i64) -> f64 {
 
 #[derive(Clone, Copy, Default)]
 pub struct DecodeStats {
+    pub backend: Option<corvette_domain::DecodeBackend>,
+    pub fallback: bool,
     pub frames: u64,
+    pub keyframe_frames: u64,
+    pub inter_frames: u64,
     pub decode_wait_us: u64,
     pub decode_us: u64,
+    pub keyframe_decode_us: u64,
+    pub inter_decode_us: u64,
+    pub motion_us: u64,
     pub model_load_us: u64,
     pub skipped: u64,
     pub samples: u64,
@@ -81,13 +88,19 @@ impl Camera {
             .map(|d| *d.borrow())
             .unwrap_or_default();
         json!({
+            "decode_backend": decode.backend.map_or("none", corvette_domain::DecodeBackend::as_str),
+            "decode_fallback": decode.fallback,
             "eco_skipped":decode.skipped,"motion_samples":decode.samples,"motion_frames":decode.motion,
             "detection_regions":decode.regions,
-            "decode_wait_us":decode.decode_wait_us,"decode_us":decode.decode_us,"model_load_us":decode.model_load_us,
+            "decode_wait_us":decode.decode_wait_us,"decode_us":decode.decode_us,
+            "keyframe_decode_us":decode.keyframe_decode_us,"inter_decode_us":decode.inter_decode_us,
+            "motion_us":decode.motion_us,"model_load_us":decode.model_load_us,
             "inference_runs":decode.inference_runs, "inference_busy":decode.inference_busy,
             "inference_errors":decode.inference_errors, "inference_us":decode.inference_us,
             "detections":decode.detections,
-            "decoded_frames":decode.frames, "decode_errors":decode.errors, "decode_dropped":decode.dropped,
+            "decoded_frames":decode.frames,
+            "keyframe_frames":decode.keyframe_frames,"inter_frames":decode.inter_frames,
+            "decode_errors":decode.errors, "decode_dropped":decode.dropped,
             "status": status,
             "packets_received": current.map_or(0, |s| s.health.packets_received),
             "packets_dropped": current.map_or(0, |s| s.health.packets_dropped),

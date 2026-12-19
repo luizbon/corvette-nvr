@@ -521,6 +521,15 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   exact-head preflight, CRAP, mutation scope, deduplication, [CI](https://github.com/luizbon/corvette-nvr/pull/172/checks)
   and merge status. No runtime or requirement changes; no release or pilot change.
 
+- PR 24j (`m2/vaapi-decode-and-telemetry`) tracks #170, #37 (`REQ-ING-003`)
+  and #51 (`REQ-DET-001`): opt-in `hwaccel: vaapi` via `kodecs-vaapi` with
+  automatic CPU fallback, separated `keyframe_decode_us`, `inter_decode_us`,
+  `motion_us`, `keyframe_frames`, `inter_frames`, `decode_backend` and
+  `decode_fallback` telemetry, and a public 1080p/15 fps inter-frame
+  regression in [live tests](../bins/corvette-nvr/tests/serve/live.rs) and
+  [analysis](../bins/corvette-nvr/src/analysis.rs). Target `v0.2.0-alpha.10`
+  for isolated old-host VA-API qualification on the approved 1080p relay.
+
 ## After M2
 
 - **M3:** Build on #26 with session hardening and auditing. Use tracked events for review aggregation, complete MQTT parity and add notifications. Add previews, exports, cases, media reconciliation, WebRTC and Birdseye. Verify Home Assistant contracts and that referenced recordings survive retention.

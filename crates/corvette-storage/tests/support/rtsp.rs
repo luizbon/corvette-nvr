@@ -131,10 +131,25 @@ pub async fn camera(
 }
 
 pub async fn send_units(socket: &mut TcpStream, units: &[(u32, &str, bool)], first: u16) {
+    send_units_at_rate(socket, units, first, 45_000).await;
+}
+
+pub async fn send_units_at_rate(
+    socket: &mut TcpStream,
+    units: &[(u32, &str, bool)],
+    first: u16,
+    ticks_per_frame: u32,
+) {
     for (seq, (frame, encoded, marker)) in units.iter().copied().enumerate() {
         let nal = STANDARD.decode(encoded).expect("fixture NAL");
         let mut bytes = Vec::new();
-        append_rtp(&mut bytes, first + seq as u16, frame * 45_000, marker, &nal);
+        append_rtp(
+            &mut bytes,
+            first + seq as u16,
+            frame * ticks_per_frame,
+            marker,
+            &nal,
+        );
         socket.write_all(&bytes).await.expect("interleaved RTP");
     }
 }

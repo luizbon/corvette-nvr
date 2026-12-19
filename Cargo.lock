@@ -480,7 +480,7 @@ checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
 name = "corvette-api"
-version = "0.2.0-alpha.9"
+version = "0.2.0-alpha.10"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -518,7 +518,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-config"
-version = "0.2.0-alpha.9"
+version = "0.2.0-alpha.10"
 dependencies = [
  "corvette-domain",
  "corvette-security",
@@ -532,7 +532,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-domain"
-version = "0.2.0-alpha.9"
+version = "0.2.0-alpha.10"
 dependencies = [
  "schemars",
  "serde",
@@ -541,7 +541,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-inference"
-version = "0.2.0-alpha.9"
+version = "0.2.0-alpha.10"
 dependencies = [
  "corvette-domain",
  "corvette-security",
@@ -561,13 +561,14 @@ dependencies = [
 
 [[package]]
 name = "corvette-media"
-version = "0.2.0-alpha.9"
+version = "0.2.0-alpha.10"
 dependencies = [
  "base64 0.23.1",
  "bytes",
  "corvette-domain",
  "corvette-security",
  "futures-core",
+ "kodecs-vaapi",
  "retina",
  "rust_h264",
  "rust_h265",
@@ -575,12 +576,13 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-util",
+ "tracing",
  "url",
 ]
 
 [[package]]
 name = "corvette-nvr"
-version = "0.2.0-alpha.9"
+version = "0.2.0-alpha.10"
 dependencies = [
  "base64 0.23.1",
  "corvette-api",
@@ -614,14 +616,14 @@ dependencies = [
 
 [[package]]
 name = "corvette-reqcheck"
-version = "0.2.0-alpha.9"
+version = "0.2.0-alpha.10"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "corvette-runtime"
-version = "0.2.0-alpha.9"
+version = "0.2.0-alpha.10"
 dependencies = [
  "corvette-domain",
  "sysinfo",
@@ -634,7 +636,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-security"
-version = "0.2.0-alpha.9"
+version = "0.2.0-alpha.10"
 dependencies = [
  "argon2",
  "corvette-domain",
@@ -648,7 +650,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-storage"
-version = "0.2.0-alpha.9"
+version = "0.2.0-alpha.10"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -671,7 +673,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-tracking"
-version = "0.2.0-alpha.9"
+version = "0.2.0-alpha.10"
 dependencies = [
  "corvette-domain",
  "criterion",
@@ -1578,6 +1580,40 @@ checksum = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3"
 dependencies = [
  "getrandom 0.4.4",
  "libc",
+]
+
+[[package]]
+name = "kodecs-h264"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "928fc1400968f3b20ed824cd412f2e21c27d4f0967eddaf876ef0a3f7b20452b"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
+name = "kodecs-h265"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bca269b28f2a2d664f2032329e7d9271b1a444b41f81deb4e99e1c7832b910e9"
+dependencies = [
+ "kodecs-h264",
+ "thiserror",
+]
+
+[[package]]
+name = "kodecs-vaapi"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed50f2f013df6da3cf348740e32b52517f50747a0444881b5d44ff708be130cc"
+dependencies = [
+ "anyhow",
+ "bitflags",
+ "kodecs-h264",
+ "kodecs-h265",
+ "libloading",
+ "thiserror",
+ "tracing",
 ]
 
 [[package]]

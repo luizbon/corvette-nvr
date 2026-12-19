@@ -1,4 +1,7 @@
-//! In-process, single-threaded CPU decoder for one ordered, length-prefixed RTSP video track.
+//! In-process video decoders (software CPU and optional Linux VA-API with CPU fallback).
+mod vaapi;
+pub use vaapi::VideoDecoder;
+
 use crate::{
     EncodedPacket, MAX_PACKET_PAYLOAD_BYTES, MediaCodec, MediaError, VideoDimensions, VideoStream,
 };
@@ -28,11 +31,12 @@ pub struct Luma {
 pub struct Picture {
     pub luma: Luma,
     pub chroma: Option<[Vec<u8>; 2]>,
+    pub is_keyframe: bool,
 }
-struct Planes {
-    dimensions: VideoDimensions,
-    y: Vec<u8>,
-    chroma: Option<[Vec<u8>; 2]>,
+pub(super) struct Planes {
+    pub(super) dimensions: VideoDimensions,
+    pub(super) y: Vec<u8>,
+    pub(super) chroma: Option<[Vec<u8>; 2]>,
 }
 
 #[derive(Default)]
@@ -99,25 +103,31 @@ impl CpuDecoder {
         Ok(Some(Picture {
             luma: frame,
             chroma,
+            is_keyframe: packet.is_keyframe,
         }))
     }
 }
 
+pub(super) fn validate_stream_bounds(video: &VideoStream) -> Option<(VideoDimensions, &[u8])> {
+    let desc = &video.descriptor;
+    let dims @ VideoDimensions {
+        width: 1..=4096,
+        height: 1..=2304,
+    } = desc.dimensions?
+    else {
+        return None;
+    };
+    let data = &desc.extradata;
+    if !matches!(data.len(), 1..=262_144) {
+        return None;
+    }
+    Some((dims, data))
+}
+
 impl Backend {
     fn open(video: &VideoStream) -> Option<Self> {
-        let desc = &video.descriptor;
-        let VideoDimensions {
-            width: 1..=4096,
-            height: 1..=2304,
-        } = desc.dimensions?
-        else {
-            return None;
-        };
-        let data = &desc.extradata;
-        if !matches!(data.len(), 1..=262_144) {
-            return None;
-        }
-        match desc.codec {
+        let (_, data) = validate_stream_bounds(video)?;
+        match video.descriptor.codec {
             MediaCodec::H264 => avc(data).map(Self::Avc),
             MediaCodec::H265 => hevc(data).map(Self::Hevc),
             _ => None,
@@ -166,7 +176,7 @@ impl Backend {
 
 // Only the negotiated parameter sets may configure the decoders. Reject oversized
 // coded frames even when a crop or the container advertises a tiny display size.
-fn avc(data: &[u8]) -> Option<Box<Avc>> {
+pub(super) fn avc_parameter_sets(mut data: &[u8]) -> Option<(&[u8], &[u8])> {
     let config = nal::parse_avcc_config(data).ok()?;
     let [sps] = config.sps_nals.as_slice() else {
         return None;
@@ -190,33 +200,147 @@ fn avc(data: &[u8]) -> Option<Box<Avc>> {
     ) {
         return None;
     }
+    let _header = data.split_off(..5)?;
+    if data.try_get_u8().ok()? & 0x1f != 1 {
+        return None;
+    }
+    let sps_len = usize::from(data.try_get_u16().ok()?);
+    let sps_raw = data.split_off(..sps_len)?;
+    if data.try_get_u8().ok()? != 1 {
+        return None;
+    }
+    let pps_len = usize::from(data.try_get_u16().ok()?);
+    let pps_raw = data.split_off(..pps_len)?;
+    Some((sps_raw, pps_raw))
+}
+
+fn avc(data: &[u8]) -> Option<Box<Avc>> {
+    avc_parameter_sets(data)?;
+    let config = nal::parse_avcc_config(data).ok()?;
+    let [sps] = config.sps_nals.as_slice() else {
+        return None;
+    };
+    let [pps] = config.pps_nals.as_slice() else {
+        return None;
+    };
     let mut decoder = Box::new(Avc::new());
     decoder.decode_nal(sps).ok()?;
     decoder.decode_nal(pps).ok()?;
     Some(decoder)
 }
 
-fn hevc(data: &[u8]) -> Option<Box<Hevc>> {
+pub(super) fn hevc_parameter_sets(data: &[u8]) -> Option<[&[u8]; 3]> {
     let (header, mut arrays) = data.split_first_chunk::<23>()?;
-    let mut decoder = Box::new(Hevc::with_limits(rust_h265::DecodeLimits {
-        max_picture_pixels: 9_437_184,
-        max_picture_memory_bytes: 134_217_728,
-    }));
     // Retina's hvcC has exactly one complete VPS, SPS and PPS, in order.
     let (1, 3, 3) = (header[0], header[21] & 3, header[22]) else {
         return None;
     };
     use rust_h265::NalUnitType::{Pps, Sps, Vps};
-    for (header, expected) in [(0xa0, Vps), (0xa1, Sps), (0xa2, Pps)] {
+    let mut out = [&[][..]; 3];
+    for (slot, (header, expected)) in out.iter_mut().zip([(0xa0, Vps), (0xa1, Sps), (0xa2, Pps)]) {
         arrays = arrays.strip_prefix(&[header, 0, 1])?;
         let len = arrays.try_get_u16().ok()?;
-        let unit = rust_h265::parse_nal(arrays.split_off(..usize::from(len))?)?;
+        let raw = arrays.split_off(..usize::from(len))?;
+        let unit = rust_h265::parse_nal(raw)?;
         if unit.nal_unit_type != expected {
             return None;
         }
+        *slot = raw;
+    }
+    arrays.is_empty().then_some(out)
+}
+
+fn hevc(data: &[u8]) -> Option<Box<Hevc>> {
+    let sets = hevc_parameter_sets(data)?;
+    let mut decoder = Box::new(Hevc::with_limits(rust_h265::DecodeLimits {
+        max_picture_pixels: 9_437_184,
+        max_picture_memory_bytes: 134_217_728,
+    }));
+    for raw in sets {
+        let unit = rust_h265::parse_nal(raw)?;
         decoder.decode_nal(&unit).ok()?;
     }
-    arrays.is_empty().then_some(decoder)
+    Some(decoder)
+}
+
+pub(super) fn build_annex_b_access_unit(
+    video: &VideoStream,
+    mut payload: &[u8],
+    include_params: bool,
+) -> Option<Vec<u8>> {
+    let (_, extradata) = validate_stream_bounds(video)?;
+    validate_units(payload)?;
+    let codec = video.descriptor.codec;
+    let mut out = Vec::with_capacity(payload.len() + 128);
+    if include_params {
+        match codec {
+            MediaCodec::H264 => {
+                let (sps, pps) = avc_parameter_sets(extradata)?;
+                append_annex_b(&mut out, sps);
+                append_annex_b(&mut out, pps);
+            }
+            MediaCodec::H265 => {
+                for set in hevc_parameter_sets(extradata)? {
+                    append_annex_b(&mut out, set);
+                }
+            }
+            _ => return None,
+        }
+    }
+    let mut has_slice = false;
+    while !payload.is_empty() {
+        let len = usize::try_from(payload.try_get_u32().ok()?).ok()?;
+        let nal = payload.split_off(..len)?;
+        if is_vcl_nal(codec, nal) {
+            append_annex_b(&mut out, nal);
+            has_slice = true;
+        }
+    }
+    has_slice.then_some(out)
+}
+
+fn append_annex_b(out: &mut Vec<u8>, nal: &[u8]) {
+    out.extend_from_slice(&[0, 0, 0, 1]);
+    out.extend_from_slice(nal);
+}
+
+fn is_vcl_nal(codec: MediaCodec, nal: &[u8]) -> bool {
+    let Some(&first) = nal.first() else {
+        return false;
+    };
+    match codec {
+        MediaCodec::H264 => matches!(first & 0x1f, 1 | 5),
+        MediaCodec::H265 => ((first >> 1) & 0x3f) < 32,
+        _ => false,
+    }
+}
+
+pub(super) fn nv12_to_planes(dimensions: VideoDimensions, mut data: Vec<u8>) -> Option<Planes> {
+    let width = dimensions.width as usize;
+    let height = dimensions.height as usize;
+    let y_len = width.checked_mul(height)?;
+    let uv_len = width.checked_mul(height / 2)?;
+    if data.len() != y_len.checked_add(uv_len)? {
+        return None;
+    }
+    let uv = data.split_off(y_len);
+    let chroma = if width.is_multiple_of(2) && height.is_multiple_of(2) {
+        let half = uv_len / 2;
+        let mut u = Vec::with_capacity(half);
+        let mut v = Vec::with_capacity(half);
+        for pair in uv.chunks_exact(2) {
+            u.push(pair[0]);
+            v.push(pair[1]);
+        }
+        Some([u, v])
+    } else {
+        None
+    };
+    Some(Planes {
+        dimensions,
+        y: data,
+        chroma,
+    })
 }
 
 // Both codec parsers accept truncated trailing NALs. Require a complete sample

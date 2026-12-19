@@ -119,6 +119,28 @@ pub enum Severity {
     Alert,
 }
 
+/// Configured video decode backend for the `detect` stream.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DecodeBackend {
+    /// Software CPU decode (`rust_h264` / `rust_h265`).
+    #[default]
+    Cpu,
+    /// Linux VA-API hardware decode with automatic CPU fallback.
+    Vaapi,
+}
+
+impl DecodeBackend {
+    /// Stable lowercase identifier for telemetry and diagnostics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Cpu => "cpu",
+            Self::Vaapi => "vaapi",
+        }
+    }
+}
+
 /// Normalised `[0.0, 1.0]` bounding box in image coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(try_from = "Corners")]

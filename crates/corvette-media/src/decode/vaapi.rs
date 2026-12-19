@@ -1,0 +1,602 @@
+//! Optional Linux VA-API hardware decode with automatic CPU fallback.
+use super::{
+    CpuDecoder, Luma, Picture, Planes, build_annex_b_access_unit, invalid, nv12_to_planes,
+    validate_stream_bounds,
+};
+use crate::{EncodedPacket, MediaCodec, MediaError, VideoDimensions, VideoStream};
+use corvette_domain::DecodeBackend;
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+pub(super) struct RawNv12 {
+    pub(super) timestamp: u64,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) data: Vec<u8>,
+}
+
+pub(super) trait HardwareCodec: Send {
+    fn decode(&mut self, access_unit: &[u8], timestamp: u64) -> Result<Vec<RawNv12>, String>;
+}
+
+pub(super) type Opener = fn(MediaCodec) -> Result<Box<dyn HardwareCodec>, String>;
+
+/// Elastic video decoder supporting CPU and Linux VA-API with automatic CPU fallback.
+pub struct VideoDecoder {
+    active: DecodeBackend,
+    fallback: bool,
+    opener: Opener,
+    cpu: CpuDecoder,
+    hw: Option<HwSession>,
+}
+
+struct HwSession {
+    video: Arc<VideoStream>,
+    generation: Arc<()>,
+    codec: Box<dyn HardwareCodec>,
+    next_seq: u64,
+    pending: VecDeque<(u64, i64, bool)>,
+}
+
+impl VideoDecoder {
+    /// Creates a new decoder for `requested` backend.
+    #[must_use]
+    pub fn new(requested: DecodeBackend) -> Self {
+        Self::with_opener(requested, open_vaapi)
+    }
+
+    pub(super) fn with_opener(requested: DecodeBackend, opener: Opener) -> Self {
+        Self {
+            active: requested,
+            fallback: false,
+            opener,
+            cpu: CpuDecoder::default(),
+            hw: None,
+        }
+    }
+
+    /// Returns the currently active decode backend.
+    #[must_use]
+    pub const fn active_backend(&self) -> DecodeBackend {
+        self.active
+    }
+
+    /// Returns `true` if hardware decode fell back to software CPU decode.
+    #[must_use]
+    pub const fn is_fallback(&self) -> bool {
+        self.fallback
+    }
+
+    /// Decodes `packet`, returning zero or more pictures in presentation order.
+    pub fn push_pictures(&mut self, packet: &EncodedPacket) -> Result<Vec<Picture>, MediaError> {
+        match self.active {
+            DecodeBackend::Cpu => Ok(self.cpu.push_picture(packet)?.into_iter().collect()),
+            DecodeBackend::Vaapi => self.push_hw(packet),
+        }
+    }
+
+    fn push_hw(&mut self, packet: &EncodedPacket) -> Result<Vec<Picture>, MediaError> {
+        let video = packet.video.as_ref().ok_or_else(invalid)?;
+        let (expected_dims, _) = validate_stream_bounds(video).ok_or_else(invalid)?;
+        let previous = self.hw.take();
+        let is_new = previous
+            .as_ref()
+            .is_none_or(|s| !Arc::ptr_eq(&s.video, video));
+        let mut session = match previous.filter(|s| Arc::ptr_eq(&s.video, video)) {
+            Some(s) => s,
+            None if packet.is_keyframe => match self.open_hw_session(video) {
+                Ok(session) => session,
+                Err(reason) => return self.fallback_to_cpu(packet, &reason),
+            },
+            None => return Ok(Vec::new()),
+        };
+        let au = build_annex_b_access_unit(video, &packet.payload, is_new).ok_or_else(invalid)?;
+        if session.pending.len() >= 32 {
+            return Err(invalid());
+        }
+        let seq = session.next_seq;
+        session.next_seq = session.next_seq.saturating_add(1);
+        session
+            .pending
+            .push_back((seq, packet.pts_us, packet.is_keyframe));
+        let raw_frames = match session.codec.decode(&au, seq) {
+            Ok(frames) => frames,
+            Err(reason) => {
+                tracing::warn!(
+                    camera = %packet.camera_id,
+                    codec = ?video.descriptor.codec,
+                    %reason,
+                    "hardware decode failed; clearing session"
+                );
+                return Err(invalid());
+            }
+        };
+        let pictures = finish_hw_frames(&mut session, packet, expected_dims, raw_frames)?;
+        self.hw = Some(session);
+        Ok(pictures)
+    }
+
+    fn open_hw_session(&self, video: &Arc<VideoStream>) -> Result<HwSession, String> {
+        let codec = (self.opener)(video.descriptor.codec)?;
+        Ok(HwSession {
+            video: video.clone(),
+            generation: Arc::new(()),
+            codec,
+            next_seq: 0,
+            pending: VecDeque::new(),
+        })
+    }
+
+    fn fallback_to_cpu(
+        &mut self,
+        packet: &EncodedPacket,
+        reason: &str,
+    ) -> Result<Vec<Picture>, MediaError> {
+        tracing::warn!(
+            camera = %packet.camera_id,
+            codec = ?packet.video.as_ref().map(|v| v.descriptor.codec),
+            %reason,
+            "hardware decode unavailable; falling back to software CPU decode"
+        );
+        self.active = DecodeBackend::Cpu;
+        self.fallback = true;
+        Ok(self.cpu.push_picture(packet)?.into_iter().collect())
+    }
+}
+
+fn finish_hw_frames(
+    session: &mut HwSession,
+    packet: &EncodedPacket,
+    expected_dims: VideoDimensions,
+    raw_frames: Vec<RawNv12>,
+) -> Result<Vec<Picture>, MediaError> {
+    let mut out = Vec::with_capacity(raw_frames.len());
+    for raw in raw_frames {
+        let pos = session
+            .pending
+            .iter()
+            .position(|(seq, _, _)| *seq == raw.timestamp)
+            .ok_or_else(invalid)?;
+        let (_, pts_us, is_keyframe) = session.pending.remove(pos).ok_or_else(invalid)?;
+        let dims = VideoDimensions::new(raw.width, raw.height).map_err(|_| invalid())?;
+        if dims != expected_dims {
+            return Err(invalid());
+        }
+        let Planes {
+            dimensions,
+            y,
+            chroma,
+        } = nv12_to_planes(dims, raw.data).ok_or_else(invalid)?;
+        let luma = Luma {
+            camera_id: packet.camera_id.clone(),
+            generation: session.generation.clone(),
+            start_unix_us: session.video.start_unix_us,
+            pts_us,
+            stride: dimensions.width as usize,
+            height: dimensions.height as usize,
+            y,
+        };
+        out.push(Picture {
+            luma,
+            chroma,
+            is_keyframe,
+        });
+    }
+    Ok(out)
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::{HardwareCodec, MediaCodec, RawNv12};
+    use kodecs_vaapi::Codec;
+    use kodecs_vaapi::decode::{Config, Decoder};
+    use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+    use std::thread::JoinHandle;
+
+    type Reply = Result<Vec<RawNv12>, String>;
+
+    struct VaapiHandle {
+        tx: Option<SyncSender<(Vec<u8>, u64)>>,
+        rx: Receiver<Reply>,
+        worker: Option<JoinHandle<()>>,
+    }
+
+    impl HardwareCodec for VaapiHandle {
+        fn decode(&mut self, access_unit: &[u8], timestamp: u64) -> Reply {
+            let tx = self
+                .tx
+                .as_ref()
+                .ok_or_else(|| "VA-API worker closed".to_owned())?;
+            tx.send((access_unit.to_vec(), timestamp))
+                .map_err(|_| "VA-API worker stopped".to_owned())?;
+            self.rx
+                .recv()
+                .map_err(|_| "VA-API worker disconnected".to_owned())?
+        }
+    }
+
+    impl Drop for VaapiHandle {
+        fn drop(&mut self) {
+            self.tx.take();
+            if let Some(worker) = self.worker.take() {
+                let _ = worker.join();
+            }
+        }
+    }
+
+    pub(super) fn open_vaapi(codec: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {
+        let va_codec = match codec {
+            MediaCodec::H264 => Codec::H264,
+            MediaCodec::H265 => Codec::H265,
+            other => return Err(format!("unsupported VA-API codec {other:?}")),
+        };
+        let (init_tx, init_rx) = sync_channel(1);
+        let (req_tx, req_rx) = sync_channel(1);
+        let (rep_tx, rep_rx) = sync_channel(1);
+        let worker = std::thread::spawn(move || run_worker(va_codec, init_tx, req_rx, rep_tx));
+        match init_rx.recv() {
+            Ok(Ok(())) => Ok(Box::new(VaapiHandle {
+                tx: Some(req_tx),
+                rx: rep_rx,
+                worker: Some(worker),
+            })),
+            Ok(Err(err)) => {
+                let _ = worker.join();
+                Err(err)
+            }
+            Err(_) => {
+                let _ = worker.join();
+                Err("VA-API worker failed to initialize".to_owned())
+            }
+        }
+    }
+
+    fn run_worker(
+        codec: Codec,
+        init_tx: SyncSender<Result<(), String>>,
+        req_rx: Receiver<(Vec<u8>, u64)>,
+        rep_tx: SyncSender<Reply>,
+    ) {
+        let mut decoder = match Decoder::new(Config {
+            codec,
+            device: None,
+        }) {
+            Ok(decoder) => {
+                let _ = init_tx.send(Ok(()));
+                decoder
+            }
+            Err(err) => {
+                let _ = init_tx.send(Err(format!("{err:#}")));
+                return;
+            }
+        };
+        while let Ok((au, ts)) = req_rx.recv() {
+            let reply = decode_one(&mut decoder, &au, ts);
+            if rep_tx.send(reply).is_err() {
+                break;
+            }
+        }
+    }
+
+    fn decode_one(decoder: &mut Decoder, au: &[u8], ts: u64) -> Reply {
+        let frames = decoder.decode(au, ts).map_err(|err| format!("{err:#}"))?;
+        Ok(frames
+            .into_iter()
+            .map(|f| RawNv12 {
+                timestamp: f.timestamp,
+                width: f.width,
+                height: f.height,
+                data: f.data,
+            })
+            .collect())
+    }
+}
+
+#[cfg(target_os = "linux")]
+use linux::open_vaapi;
+
+#[cfg(not(target_os = "linux"))]
+fn open_vaapi(_codec: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {
+    Err("VA-API hardware decode is only supported on Linux".to_owned())
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::StreamDescriptor;
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use corvette_domain::{CameraId, StreamRole};
+    use std::sync::Mutex;
+
+    fn h264_stream() -> Arc<VideoStream> {
+        let sps = STANDARD
+            .decode("Z0LACtkJbARAAAADAEAAAAMBA8SJkg==")
+            .expect("sps");
+        let pps = STANDARD.decode("aMuDyyA=").expect("pps");
+        let mut config = vec![1, 66, 192, 10, 255, 225, 0, sps.len() as u8];
+        config.extend(sps);
+        config.extend([1, 0, pps.len() as u8]);
+        config.extend(pps);
+        Arc::new(VideoStream {
+            parameters: None,
+            start_unix_us: 1_000_000,
+            descriptor: StreamDescriptor {
+                codec: MediaCodec::H264,
+                dimensions: Some(VideoDimensions::new(32, 32).expect("dimensions")),
+                clock_rate: 90_000,
+                extradata: config.into(),
+            },
+        })
+    }
+
+    fn h264_packet(
+        video: Option<Arc<VideoStream>>,
+        pts_us: i64,
+        is_keyframe: bool,
+        slice_b64: &str,
+    ) -> EncodedPacket {
+        let nal = STANDARD.decode(slice_b64).expect("nal");
+        let mut payload = (nal.len() as u32).to_be_bytes().to_vec();
+        payload.extend(nal);
+        EncodedPacket {
+            camera_id: CameraId::new("door").expect("id"),
+            role: StreamRole::Detect,
+            codec: MediaCodec::H264,
+            video,
+            pts_us,
+            dts_us: pts_us,
+            is_keyframe,
+            payload: payload.into(),
+        }
+    }
+
+    const IDR_B64: &str = "ZYiEBTyYoAA/vyddeA==";
+    const P_B64: &str = "QZo4CXlg";
+
+    struct MockCodec {
+        log: Arc<Mutex<Vec<(Vec<u8>, u64)>>>,
+        script: VecDeque<Result<Vec<RawNv12>, String>>,
+    }
+
+    impl HardwareCodec for MockCodec {
+        fn decode(&mut self, access_unit: &[u8], timestamp: u64) -> Result<Vec<RawNv12>, String> {
+            self.log
+                .lock()
+                .expect("log")
+                .push((access_unit.to_vec(), timestamp));
+            self.script.pop_front().expect("scripted result")
+        }
+    }
+
+    // @REQ-ING-003 @REQ-SEC-009
+    #[test]
+    fn annex_b_builder_validates_avc_hevc_and_filters_non_slice_nals() {
+        let stream = h264_stream();
+        let idr = STANDARD.decode(IDR_B64).expect("idr");
+        let sei = [0x06_u8, 0x05, 0x01, 0x80];
+        let mut payload = Vec::new();
+        for nal in [&sei[..], idr.as_slice()] {
+            payload.extend_from_slice(&(nal.len() as u32).to_be_bytes());
+            payload.extend_from_slice(nal);
+        }
+        let with_params =
+            build_annex_b_access_unit(&stream, &payload, true).expect("annex-b with params");
+        assert!(with_params.starts_with(&[0, 0, 0, 1]));
+        assert_eq!(
+            with_params
+                .windows(4)
+                .filter(|w| *w == [0, 0, 0, 1])
+                .count(),
+            3
+        );
+        let without_params =
+            build_annex_b_access_unit(&stream, &payload, false).expect("annex-b slice only");
+        assert_eq!(
+            without_params
+                .windows(4)
+                .filter(|w| *w == [0, 0, 0, 1])
+                .count(),
+            1
+        );
+        // Non-slice only payload must be rejected.
+        let mut sei_only = (sei.len() as u32).to_be_bytes().to_vec();
+        sei_only.extend_from_slice(&sei);
+        assert!(build_annex_b_access_unit(&stream, &sei_only, false).is_none());
+
+        // HEVC hvcC with VPS/SPS/PPS + VCL slice.
+        let vps = STANDARD
+            .decode("QAEMAf//AWAAAAMAkAAAAwAAAwAekoCQ")
+            .expect("vps");
+        let sps = STANDARD
+            .decode("QgEBAWAAAAMAkAAAAwAAAwAeoCCDFlkq5MrwFoCAAAADAIAAAAMBBA==")
+            .expect("sps");
+        let pps = STANDARD.decode("RAHBc9CJ").expect("pps");
+        let mut hvcc = vec![1; 23];
+        hvcc[21] = 3;
+        hvcc[22] = 3;
+        for (hdr, raw) in [(0xa0_u8, &vps), (0xa1, &sps), (0xa2, &pps)] {
+            hvcc.extend_from_slice(&[hdr, 0, 1]);
+            hvcc.extend_from_slice(&(raw.len() as u16).to_be_bytes());
+            hvcc.extend_from_slice(raw);
+        }
+        let hevc_stream = VideoStream {
+            parameters: None,
+            start_unix_us: 0,
+            descriptor: StreamDescriptor {
+                codec: MediaCodec::H265,
+                dimensions: Some(VideoDimensions::new(64, 48).expect("dims")),
+                clock_rate: 90_000,
+                extradata: hvcc.into(),
+            },
+        };
+        let hevc_idr = STANDARD
+            .decode("KAGvePhedf/+UYD7NWZ2vA==")
+            .expect("hevc idr");
+        let mut hevc_payload = (hevc_idr.len() as u32).to_be_bytes().to_vec();
+        hevc_payload.extend_from_slice(&hevc_idr);
+        let hevc_au =
+            build_annex_b_access_unit(&hevc_stream, &hevc_payload, true).expect("hevc annex-b");
+        assert_eq!(hevc_au.windows(4).filter(|w| *w == [0, 0, 0, 1]).count(), 4);
+    }
+
+    // @REQ-ING-003 @REQ-SEC-009
+    #[test]
+    fn nv12_to_planes_validates_bounds_and_splits_i420_chroma() {
+        let dims = VideoDimensions::new(4, 4).expect("dims");
+        let mut nv12 = vec![16_u8; 16];
+        nv12.extend_from_slice(&[100, 200, 101, 201, 102, 202, 103, 203]);
+        let planes = nv12_to_planes(dims, nv12).expect("valid nv12");
+        assert_eq!(planes.y, vec![16; 16]);
+        assert_eq!(
+            planes.chroma,
+            Some([vec![100, 101, 102, 103], vec![200, 201, 202, 203]])
+        );
+        assert!(nv12_to_planes(dims, vec![0; 23]).is_none());
+        assert!(nv12_to_planes(dims, vec![0; 25]).is_none());
+
+        let odd = VideoDimensions::new(3, 3).expect("odd");
+        let odd_planes = nv12_to_planes(odd, vec![7; 9 + 3]).expect("odd nv12");
+        assert_eq!(odd_planes.y, vec![7; 9]);
+        assert!(odd_planes.chroma.is_none());
+    }
+
+    // @REQ-ING-003
+    #[test]
+    fn hardware_decoder_exports_y_and_chroma_and_handles_reordered_timestamps() {
+        static LOG: Mutex<Option<Arc<Mutex<Vec<(Vec<u8>, u64)>>>>> = Mutex::new(None);
+        let log = Arc::new(Mutex::new(Vec::new()));
+        *LOG.lock().expect("set log") = Some(log.clone());
+
+        fn open_ok(_codec: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {
+            let log = LOG.lock().expect("log").clone().expect("initialized");
+            let frame0 = RawNv12 {
+                timestamp: 0,
+                width: 32,
+                height: 32,
+                data: vec![20; 32 * 32 + 32 * 16],
+            };
+            let frame1 = RawNv12 {
+                timestamp: 1,
+                width: 32,
+                height: 32,
+                data: vec![30; 32 * 32 + 32 * 16],
+            };
+            Ok(Box::new(MockCodec {
+                log,
+                script: VecDeque::from([Ok(vec![]), Ok(vec![frame0, frame1])]),
+            }))
+        }
+
+        let stream = h264_stream();
+        let mut decoder = VideoDecoder::with_opener(DecodeBackend::Vaapi, open_ok);
+        assert_eq!(decoder.active_backend(), DecodeBackend::Vaapi);
+        assert!(!decoder.is_fallback());
+
+        // Inter-frame before any keyframe waits cleanly.
+        assert!(
+            decoder
+                .push_pictures(&h264_packet(Some(stream.clone()), 0, false, P_B64))
+                .expect("wait keyframe")
+                .is_empty()
+        );
+
+        // IDR buffered (0 frames emitted yet), then P-frame emits both with original PTS/keyframe flags.
+        assert!(
+            decoder
+                .push_pictures(&h264_packet(Some(stream.clone()), 100_000, true, IDR_B64))
+                .expect("idr")
+                .is_empty()
+        );
+        let pics = decoder
+            .push_pictures(&h264_packet(Some(stream), 200_000, false, P_B64))
+            .expect("p-frame");
+        assert_eq!(pics.len(), 2);
+        assert!(pics[0].is_keyframe);
+        assert_eq!(pics[0].luma.pts_us, 100_000);
+        assert_eq!(pics[0].luma.y, vec![20; 32 * 32]);
+        assert_eq!(pics[0].chroma, Some([vec![20; 16 * 16], vec![20; 16 * 16]]));
+        assert!(!pics[1].is_keyframe);
+        assert_eq!(pics[1].luma.pts_us, 200_000);
+        assert!(Arc::ptr_eq(
+            &pics[0].luma.generation,
+            &pics[1].luma.generation
+        ));
+
+        let calls = log.lock().expect("calls");
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].1, 0);
+        assert_eq!(calls[1].1, 1);
+    }
+
+    // @REQ-ING-003
+    #[test]
+    fn hardware_init_failure_logs_and_falls_back_to_cpu_without_losing_keyframe() {
+        fn open_fail(_codec: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {
+            Err("no render node".to_owned())
+        }
+        let stream = h264_stream();
+        let mut decoder = VideoDecoder::with_opener(DecodeBackend::Vaapi, open_fail);
+        let pics = decoder
+            .push_pictures(&h264_packet(Some(stream), 500_000, true, IDR_B64))
+            .expect("fallback decode");
+        assert_eq!(decoder.active_backend(), DecodeBackend::Cpu);
+        assert!(decoder.is_fallback());
+        assert_eq!(pics.len(), 1);
+        assert!(pics[0].is_keyframe);
+        assert_eq!((pics[0].luma.stride, pics[0].luma.height), (32, 32));
+    }
+
+    // @REQ-ING-003 @REQ-SEC-009
+    #[test]
+    fn hardware_runtime_error_and_bad_dimensions_clear_references() {
+        fn open_bad(_codec: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {
+            let log = Arc::new(Mutex::new(Vec::new()));
+            Ok(Box::new(MockCodec {
+                log,
+                script: VecDeque::from([
+                    Ok(vec![RawNv12 {
+                        timestamp: 0,
+                        width: 64,
+                        height: 32,
+                        data: vec![0; 64 * 32 + 64 * 16],
+                    }]),
+                    Err("device hung".to_owned()),
+                ]),
+            }))
+        }
+        let stream = h264_stream();
+        let mut decoder = VideoDecoder::with_opener(DecodeBackend::Vaapi, open_bad);
+        assert!(
+            decoder
+                .push_pictures(&h264_packet(Some(stream.clone()), 0, true, IDR_B64))
+                .is_err()
+        );
+        // Session cleared on dimension mismatch; subsequent P-frame must wait for a keyframe.
+        assert!(
+            decoder
+                .push_pictures(&h264_packet(Some(stream.clone()), 1, false, P_B64))
+                .expect("wait for sync")
+                .is_empty()
+        );
+        // Next keyframe hits runtime error and also clears session.
+        assert!(
+            decoder
+                .push_pictures(&h264_packet(Some(stream), 2, true, IDR_B64))
+                .is_err()
+        );
+        assert!(decoder.hw.is_none());
+    }
+
+    // @REQ-ING-003
+    #[test]
+    fn default_vaapi_opener_falls_back_cleanly_when_driver_absent() {
+        let stream = h264_stream();
+        let mut decoder = VideoDecoder::new(DecodeBackend::Vaapi);
+        let pics = decoder
+            .push_pictures(&h264_packet(Some(stream), 0, true, IDR_B64))
+            .expect("decode");
+        assert_eq!(pics.len(), 1);
+        assert!(pics[0].is_keyframe);
+    }
+}
