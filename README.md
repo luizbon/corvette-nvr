@@ -917,6 +917,11 @@ route or enrichment IPC service.
 
 ## Quickstart Developer Commands
 
+**New session or different coding agent?** Start with [AGENTS.md](AGENTS.md)
+and the [current handoff](docs/handoff.md), or run `just handoff` locally.
+These are also the entry points for human contributors.
+
+
 ```bash
 # Verify release RSS and continuity: record, add active/stalled viewers, toggle test weights
 just recording-gate

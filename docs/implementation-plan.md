@@ -4,6 +4,9 @@
 
 The long-term goal is a local-first, single-binary Rust NVR and video analytics platform compatible with Frigate v0.18.4 integrations. Preserve compressed video on the recording path, decode only for consumers that need pixels, and load optional AI only on demand. A legacy CPU without AVX2 must remain usable; accelerators improve throughput rather than determine whether recording works.
 
+For the current priority and deployed baseline, start with the [handoff](handoff.md).
+The backlog counts and original sequence below are historical snapshots.
+
 ## Backlog and code baseline
 
 Planning snapshot: 2026-12-16, after `0da7f36` (#121). The [GitHub backlog](https://github.com/luizbon/corvette-nvr/issues) has 15 parent epics and **88 requirement issues** (24 closed, 64 open). Count requirements only. The [matrix](requirements/traceability-matrix.md) is the scope ledger; test tags show traceability, not end-to-end acceptance.
@@ -508,8 +511,15 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   and [public RTSP recording and hold](../bins/corvette-nvr/tests/serve/live.rs)
   (REQ-REC-001). See the PR for exact-head CRAP, affected mutation, deduplication,
   [CI](https://github.com/luizbon/corvette-nvr/pull/169/checks) and merge status.
-  Target v0.2.0-alpha.9 for isolated validation; no old-hardware qualification
-  without successful real-stream inference and zero analysis loss.
+  Merged as `7779707`. [Alpha.9 results](https://github.com/luizbon/corvette-nvr/issues/167#issuecomment-7859798250)
+  close #167. Real-stream qualification remains open under #170.
+
+- [PR #172](https://github.com/luizbon/corvette-nvr/pull/172) addresses #171,
+  portable contributor [handoff](handoff.md) and [delivery](delivery.md).
+  Verify entry points and offline `just handoff` from a clean clone, then
+  check the previous release manifest against its tag. See the PR for
+  exact-head preflight, CRAP, mutation scope, deduplication, [CI](https://github.com/luizbon/corvette-nvr/pull/172/checks)
+  and merge status. No runtime or requirement changes; no release or pilot change.
 
 ## After M2
 

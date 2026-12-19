@@ -3,6 +3,16 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list
 
+# Show contributor policy, current priorities and local state without network access
+handoff:
+    @cat AGENTS.md
+    @echo
+    @cat docs/handoff.md
+    @echo
+    @echo "Local checkout (not live GitHub state):"
+    @git --no-optional-locks status --short --branch
+    @git log -1 --oneline
+
 # Format check, strict clippy, unit/integration tests, supply-chain audit, requirements check, and CRAP gate
 preflight:
     python3 -B -m unittest discover -s scripts -p test_mutation.py

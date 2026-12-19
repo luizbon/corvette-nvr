@@ -16,6 +16,10 @@
 /docs/superpowers/
 /.superpowers/
 
+# Machine-specific agent permissions and personal instructions
+/.claude/settings.local.json
+/CLAUDE.local.md
+
 # OS & editor files
 .DS_Store
 .idea/

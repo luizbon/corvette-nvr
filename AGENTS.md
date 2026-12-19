@@ -4,6 +4,19 @@ Corvette NVR is a Rust 2024 workspace targeting a single NVR binary. Use the roo
 `Cargo.toml` for current workspace members. `docs/architecture.md` also describes
 planned crates and features; check the code before assuming they exist.
 
+## Start or resume here
+
+This file is the shared policy for humans and coding agents. No particular model,
+chat history, agent plugin or private scratch directory is required. Read the
+[current handoff](docs/handoff.md) before choosing work. `just handoff` prints
+both files and local Git state without contacting GitHub or the pilot. Check
+GitHub separately before acting. Do not start product work on a setup-only request.
+
+Keep decisions in the repo, PR and linked issues, not just in chat. Before
+stopping mid-PR, leave a [resume note](docs/handoff.md#leaving-a-session).
+When priorities or the deployed baseline change, update the handoff in the
+next relevant PR. Keep harness-specific entry points as pointers, not forks.
+
 ## Where to work
 
 - `bins/corvette-nvr/src/lib.rs` dispatches CLI commands through `run` with injectable
@@ -16,6 +29,9 @@ planned crates and features; check the code before assuming they exist.
 - `corvette-runtime` handles host probing, runtime profiles and camera supervision.
 - `corvette-media` handles RTSP ingest, packet distribution, probing and fMP4 muxing.
   `corvette-storage` owns pre-capture, recording, SQLite and retention.
+- `corvette-tracking` owns motion, scheduling, regions and track state;
+  `corvette-inference` owns model adapters and output decoding. The binary
+  wires live analysis together. `web/` owns the dashboard and browser tests.
 - `corvette-reqcheck` validates requirement documents, the matrix and test tags.
 
 ## Changing behaviour
@@ -95,7 +111,8 @@ has passed every gate and GitHub confirms it was merged.
    - **Deduplication:** compare the diff with the base branch and existing code.
      Resolve new duplication of the same business rule or algorithm. Document
      what was reviewed and why any similar code represents distinct behaviour.
-3. Push the branch to GitHub and open a PR targeting `main`. In the PR body,
+3. Push the branch to GitHub and open a PR targeting `main`. Use the
+   [PR template](.github/pull_request_template.md) even with `gh`. In the PR body,
    map each issue to its acceptance tests. Use `Closes #N` only for fully
    resolved issues; use `Refs #N` for partial work or follow-ups to closed
    issues. Record remaining work and link the PR from the relevant issues.
@@ -134,6 +151,8 @@ for separate permission**. Decide at each merge before moving to the next PR.
 Release meaningful milestones and fixes, not every PR. Use a prerelease for
 unfinished features that need field validation. Reuse a verified release when
 it already contains the change. Record the decision in the PR or linked issue.
+
+Use the [delivery runbook](docs/delivery.md) for the release and operator handoff.
 
 1. Gate the workspace version and lockfile in the PR. Wait for green CI on the
    exact merged `main` commit. Build off-host from a clean export, smoke-test
