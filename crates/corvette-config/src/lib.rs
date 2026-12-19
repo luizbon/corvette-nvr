@@ -1303,4 +1303,10 @@ fn hwaccel_defaults_to_cpu_and_requires_decode() {
         imported.config.cameras["door"].hwaccel,
         corvette_domain::DecodeBackend::Cpu
     );
+    for bad_storage in ["queue_packets: 0", "segment_seconds: 0"] {
+        let err =
+            CorvetteConfig::from_yaml_str(&format!("storage: {{{bad_storage}}}\ncameras: {{}}\n"))
+                .expect_err("storage bounds");
+        assert!(matches!(err, ConfigError::StorageLimits));
+    }
 }

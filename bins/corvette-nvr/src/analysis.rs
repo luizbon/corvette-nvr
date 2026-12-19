@@ -466,6 +466,7 @@ mod tests {
             (final_stats.dropped, final_stats.frames, final_stats.skipped),
             (2, 0, 0)
         );
+        assert_eq!(final_stats.backend, Some(DecodeBackend::Cpu));
     }
 
     // @REQ-ING-003 @REQ-FND-003 @REQ-ING-002

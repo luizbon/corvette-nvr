@@ -325,13 +325,12 @@ pub(super) fn nv12_to_planes(dimensions: VideoDimensions, mut data: Vec<u8>) -> 
     }
     let uv = data.split_off(y_len);
     let chroma = if width.is_multiple_of(2) && height.is_multiple_of(2) {
-        let half = uv_len / 2;
-        let mut u = Vec::with_capacity(half);
-        let mut v = Vec::with_capacity(half);
-        for &[u_byte, v_byte] in uv.as_chunks::<2>().0 {
-            u.push(u_byte);
-            v.push(v_byte);
-        }
+        let (u, v): (Vec<u8>, Vec<u8>) = uv
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[u_byte, v_byte]| (u_byte, v_byte))
+            .unzip();
         Some([u, v])
     } else {
         None
@@ -392,5 +391,50 @@ mod tests {
         }
         config[22] = 0;
         assert!(hevc(&config[..23]).is_none());
+    }
+
+    // @REQ-ING-003 @REQ-SEC-009
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn cpu_decoder_rejects_mismatched_descriptor_dimensions() {
+        use super::{CpuDecoder, EncodedPacket, MediaCodec, VideoDimensions, VideoStream};
+        use crate::StreamDescriptor;
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use corvette_domain::{CameraId, StreamRole};
+        use std::sync::Arc;
+
+        let sps = STANDARD
+            .decode("Z0LACtkJbARAAAADAEAAAAMBA8SJkg==")
+            .expect("sps");
+        let pps = STANDARD.decode("aMuDyyA=").expect("pps");
+        let mut avcc = vec![1, 66, 192, 10, 255, 225, 0, sps.len() as u8];
+        avcc.extend(sps);
+        avcc.extend([1, 0, pps.len() as u8]);
+        avcc.extend(pps);
+        let idr = STANDARD.decode("ZYiEBTyYoAA/vyddeA==").expect("idr");
+        let mut payload = (idr.len() as u32).to_be_bytes().to_vec();
+        payload.extend(idr);
+
+        let video = Arc::new(VideoStream {
+            parameters: None,
+            start_unix_us: 0,
+            descriptor: StreamDescriptor {
+                codec: MediaCodec::H264,
+                dimensions: Some(VideoDimensions::new(64, 32).expect("dims")),
+                clock_rate: 90_000,
+                extradata: avcc.into(),
+            },
+        });
+        let pkt = EncodedPacket {
+            camera_id: CameraId::new("door").expect("id"),
+            role: StreamRole::Detect,
+            codec: MediaCodec::H264,
+            video: Some(video),
+            pts_us: 0,
+            dts_us: 0,
+            is_keyframe: true,
+            payload: payload.into(),
+        };
+        assert!(CpuDecoder::default().push_picture(&pkt).is_err());
     }
 }

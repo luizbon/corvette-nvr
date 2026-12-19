@@ -186,138 +186,131 @@ fn finish_hw_frames(
     Ok(out)
 }
 
-#[cfg(target_os = "linux")]
-mod linux {
-    use super::{HardwareCodec, MediaCodec, RawNv12};
-    use kodecs_vaapi::Codec;
-    use kodecs_vaapi::decode::{Config, Decoder};
-    use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-    use std::thread::JoinHandle;
+type Reply = Result<Vec<RawNv12>, String>;
+type DecodeFn = Box<dyn FnMut(&[u8], u64) -> Reply>;
 
-    type Reply = Result<Vec<RawNv12>, String>;
+struct WorkerHandle {
+    tx: Option<std::sync::mpsc::SyncSender<(Vec<u8>, u64)>>,
+    rx: std::sync::mpsc::Receiver<Reply>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
 
-    struct VaapiHandle {
-        tx: Option<SyncSender<(Vec<u8>, u64)>>,
-        rx: Receiver<Reply>,
-        worker: Option<JoinHandle<()>>,
-    }
-
-    impl HardwareCodec for VaapiHandle {
-        fn decode(&mut self, access_unit: &[u8], timestamp: u64) -> Reply {
-            let tx = self
-                .tx
-                .as_ref()
-                .ok_or_else(|| "VA-API worker closed".to_owned())?;
-            tx.send((access_unit.to_vec(), timestamp))
-                .map_err(|_| "VA-API worker stopped".to_owned())?;
-            self.rx
-                .recv()
-                .map_err(|_| "VA-API worker disconnected".to_owned())
-                .and_then(|reply| reply)
-        }
-    }
-
-    impl Drop for VaapiHandle {
-        fn drop(&mut self) {
-            self.tx.take();
-            if let Some(worker) = self.worker.take() {
-                let _ = worker.join();
-            }
-        }
-    }
-
-    fn va_codec(codec: MediaCodec) -> Option<Codec> {
-        match codec {
-            MediaCodec::H264 => Some(Codec::H264),
-            MediaCodec::H265 => Some(Codec::H265),
-            _ => None,
-        }
-    }
-
-    pub(super) fn open_vaapi(codec: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {
-        let va_codec =
-            va_codec(codec).ok_or_else(|| format!("unsupported VA-API codec {codec:?}"))?;
-        spawn_vaapi_worker(va_codec)
-    }
-
-    fn spawn_vaapi_worker(va_codec: Codec) -> Result<Box<dyn HardwareCodec>, String> {
-        let (init_tx, init_rx) = sync_channel(1);
-        let (req_tx, req_rx) = sync_channel(1);
-        let (rep_tx, rep_rx) = sync_channel(1);
-        let worker = std::thread::spawn(move || run_worker(va_codec, init_tx, req_rx, rep_tx));
-        await_vaapi_init(init_rx, req_tx, rep_rx, worker)
-    }
-
-    fn await_vaapi_init(
-        init_rx: Receiver<Result<(), String>>,
-        req_tx: SyncSender<(Vec<u8>, u64)>,
-        rep_rx: Receiver<Reply>,
-        worker: JoinHandle<()>,
-    ) -> Result<Box<dyn HardwareCodec>, String> {
-        match init_rx.recv() {
-            Ok(Ok(())) => Ok(Box::new(VaapiHandle {
-                tx: Some(req_tx),
-                rx: rep_rx,
-                worker: Some(worker),
-            })),
-            Ok(Err(err)) => {
-                let _ = worker.join();
-                Err(err)
-            }
-            Err(_) => {
-                let _ = worker.join();
-                Err("VA-API worker failed to initialize".to_owned())
-            }
-        }
-    }
-
-    fn run_worker(
-        codec: Codec,
-        init_tx: SyncSender<Result<(), String>>,
-        req_rx: Receiver<(Vec<u8>, u64)>,
-        rep_tx: SyncSender<Reply>,
-    ) {
-        let mut decoder = match Decoder::new(Config {
-            codec,
-            device: None,
-        }) {
-            Ok(decoder) => {
-                let _ = init_tx.send(Ok(()));
-                decoder
-            }
-            Err(err) => {
-                let _ = init_tx.send(Err(format!("{err:#}")));
-                return;
-            }
-        };
-        while let Ok((au, ts)) = req_rx.recv() {
-            let reply = decode_one(&mut decoder, &au, ts);
-            if rep_tx.send(reply).is_err() {
-                break;
-            }
-        }
-    }
-
-    fn decode_one(decoder: &mut Decoder, au: &[u8], ts: u64) -> Reply {
-        let frames = decoder.decode(au, ts).map_err(|err| format!("{err:#}"))?;
-        Ok(frames
-            .into_iter()
-            .map(|f| RawNv12 {
-                timestamp: f.timestamp,
-                width: f.width,
-                height: f.height,
-                data: f.data,
-            })
-            .collect())
+impl HardwareCodec for WorkerHandle {
+    fn decode(&mut self, access_unit: &[u8], timestamp: u64) -> Reply {
+        let tx = self
+            .tx
+            .as_ref()
+            .ok_or_else(|| "VA-API worker closed".to_owned())?;
+        tx.send((access_unit.to_vec(), timestamp))
+            .map_err(|_| "VA-API worker stopped".to_owned())?;
+        self.rx
+            .recv()
+            .map_err(|_| "VA-API worker disconnected".to_owned())
+            .and_then(|reply| reply)
     }
 }
 
-#[cfg(target_os = "linux")]
-use linux::open_vaapi;
+impl Drop for WorkerHandle {
+    fn drop(&mut self) {
+        self.tx.take();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
 
-#[cfg(not(target_os = "linux"))]
-fn open_vaapi(_codec: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {
-    Err("VA-API hardware decode is only supported on Linux".to_owned())
+fn spawn_worker(
+    make: impl FnOnce() -> Result<DecodeFn, String> + Send + 'static,
+) -> Result<Box<dyn HardwareCodec>, String> {
+    let (init_tx, init_rx) = std::sync::mpsc::sync_channel(1);
+    let (req_tx, req_rx) = std::sync::mpsc::sync_channel(1);
+    let (rep_tx, rep_rx) = std::sync::mpsc::sync_channel(1);
+    let worker = std::thread::spawn(move || run_worker(make, init_tx, req_rx, rep_tx));
+    await_init(init_rx, req_tx, rep_rx, worker)
+}
+
+fn await_init(
+    init_rx: std::sync::mpsc::Receiver<Result<(), String>>,
+    req_tx: std::sync::mpsc::SyncSender<(Vec<u8>, u64)>,
+    rep_rx: std::sync::mpsc::Receiver<Reply>,
+    worker: std::thread::JoinHandle<()>,
+) -> Result<Box<dyn HardwareCodec>, String> {
+    match init_rx.recv() {
+        Ok(Ok(())) => Ok(Box::new(WorkerHandle {
+            tx: Some(req_tx),
+            rx: rep_rx,
+            worker: Some(worker),
+        })),
+        Ok(Err(err)) => {
+            let _ = worker.join();
+            Err(err)
+        }
+        Err(_) => {
+            let _ = worker.join();
+            Err("VA-API worker failed to initialize".to_owned())
+        }
+    }
+}
+
+fn run_worker(
+    make: impl FnOnce() -> Result<DecodeFn, String>,
+    init_tx: std::sync::mpsc::SyncSender<Result<(), String>>,
+    req_rx: std::sync::mpsc::Receiver<(Vec<u8>, u64)>,
+    rep_tx: std::sync::mpsc::SyncSender<Reply>,
+) {
+    let mut decode = match make() {
+        Ok(decode) => {
+            let _ = init_tx.send(Ok(()));
+            decode
+        }
+        Err(err) => {
+            let _ = init_tx.send(Err(err));
+            return;
+        }
+    };
+    while let Ok((au, ts)) = req_rx.recv() {
+        if rep_tx.send(decode(&au, ts)).is_err() {
+            break;
+        }
+    }
+}
+
+fn open_vaapi(codec: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {
+    let is_h264 = match codec {
+        MediaCodec::H264 => true,
+        MediaCodec::H265 => false,
+        other => return Err(format!("unsupported VA-API codec {other:?}")),
+    };
+    #[cfg(target_os = "linux")]
+    {
+        use kodecs_vaapi::Codec;
+        use kodecs_vaapi::decode::{Config, Decoder};
+        let va_codec = [Codec::H265, Codec::H264][usize::from(is_h264)];
+        spawn_worker(move || {
+            let mut decoder = Decoder::new(Config {
+                codec: va_codec,
+                device: None,
+            })
+            .map_err(|err| format!("{err:#}"))?;
+            Ok(Box::new(move |au: &[u8], ts: u64| {
+                let frames = decoder.decode(au, ts).map_err(|err| format!("{err:#}"))?;
+                Ok(frames
+                    .into_iter()
+                    .map(|f| RawNv12 {
+                        timestamp: f.timestamp,
+                        width: f.width,
+                        height: f.height,
+                        data: f.data,
+                    })
+                    .collect())
+            }))
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = is_h264;
+        Err("VA-API hardware decode is only supported on Linux".to_owned())
+    }
 }
 
 #[cfg(test)]
@@ -462,8 +455,12 @@ mod tests {
         let hevc_idr = STANDARD
             .decode("KAGvePhedf/+UYD7NWZ2vA==")
             .expect("hevc idr");
-        let mut hevc_payload = (hevc_idr.len() as u32).to_be_bytes().to_vec();
-        hevc_payload.extend_from_slice(&hevc_idr);
+        // Prepend a non-VCL HEVC VPS NAL (type 32, header 0x40 0x01) to confirm VCL filtering.
+        let mut hevc_payload = Vec::new();
+        for nal in [vps.as_slice(), hevc_idr.as_slice()] {
+            hevc_payload.extend_from_slice(&(nal.len() as u32).to_be_bytes());
+            hevc_payload.extend_from_slice(nal);
+        }
         let hevc_au =
             build_annex_b_access_unit(&hevc_stream, &hevc_payload, true).expect("hevc annex-b");
         let mut expected_hevc = Vec::new();
@@ -489,10 +486,12 @@ mod tests {
         assert!(nv12_to_planes(dims, vec![0; 23]).is_none());
         assert!(nv12_to_planes(dims, vec![0; 25]).is_none());
 
-        let odd = VideoDimensions::new(3, 3).expect("odd");
-        let odd_planes = nv12_to_planes(odd, vec![7; 9 + 3]).expect("odd nv12");
-        assert_eq!(odd_planes.y, vec![7; 9]);
-        assert!(odd_planes.chroma.is_none());
+        for (w, h, len) in [(3, 3, 12), (4, 3, 16), (3, 4, 18)] {
+            let odd = VideoDimensions::new(w, h).expect("odd");
+            let odd_planes = nv12_to_planes(odd, vec![7; len]).expect("odd nv12");
+            assert_eq!(odd_planes.y, vec![7; (w * h) as usize]);
+            assert!(odd_planes.chroma.is_none());
+        }
     }
 
     // @REQ-ING-003
@@ -516,9 +515,15 @@ mod tests {
                 height: 32,
                 data: vec![30; 32 * 32 + 32 * 16],
             };
+            let frame2 = RawNv12 {
+                timestamp: 2,
+                width: 32,
+                height: 32,
+                data: vec![40; 32 * 32 + 32 * 16],
+            };
             Ok(Box::new(MockCodec {
                 log,
-                script: VecDeque::from([Ok(vec![]), Ok(vec![frame0, frame1])]),
+                script: VecDeque::from([Ok(vec![]), Ok(vec![frame0, frame1]), Ok(vec![frame2])]),
             }))
         }
 
@@ -543,7 +548,7 @@ mod tests {
                 .is_empty()
         );
         let pics = decoder
-            .push_pictures(&h264_packet(Some(stream), 200_000, false, P_B64))
+            .push_pictures(&h264_packet(Some(stream.clone()), 200_000, false, P_B64))
             .expect("p-frame");
         assert_eq!(pics.len(), 2);
         assert!(pics[0].is_keyframe);
@@ -559,8 +564,15 @@ mod tests {
             &pics[1].luma.generation
         ));
 
+        // Second IDR on the same VideoStream also includes parameter sets.
+        let pics2 = decoder
+            .push_pictures(&h264_packet(Some(stream), 300_000, true, IDR_B64))
+            .expect("second idr");
+        assert_eq!(pics2.len(), 1);
+        assert!(pics2[0].is_keyframe);
+
         let calls = log.lock().expect("calls");
-        assert_eq!(calls.len(), 2);
+        assert_eq!(calls.len(), 3);
         assert_eq!(calls[0].1, 0);
         assert_eq!(
             calls[0].0.windows(4).filter(|w| *w == [0, 0, 0, 1]).count(),
@@ -570,6 +582,11 @@ mod tests {
         assert_eq!(
             calls[1].0.windows(4).filter(|w| *w == [0, 0, 0, 1]).count(),
             1
+        );
+        assert_eq!(calls[2].1, 2);
+        assert_eq!(
+            calls[2].0.windows(4).filter(|w| *w == [0, 0, 0, 1]).count(),
+            3
         );
     }
 
@@ -647,5 +664,65 @@ mod tests {
             .expect("decode");
         assert_eq!(pics.len(), 1);
         assert!(pics[0].is_keyframe);
+
+        let aac_err = open_vaapi(MediaCodec::Aac)
+            .err()
+            .expect("unsupported codec must fail");
+        assert!(aac_err.contains("unsupported VA-API codec"), "{aac_err}");
+        for codec in [MediaCodec::H264, MediaCodec::H265] {
+            if let Err(err) = open_vaapi(codec) {
+                assert!(!err.contains("unsupported VA-API codec"), "{err}");
+            }
+        }
+    }
+
+    // @REQ-ING-003
+    #[test]
+    fn worker_handle_runs_decode_errors_and_joins_on_drop() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let init_err = spawn_worker(|| Err("driver missing".to_owned()))
+            .err()
+            .expect("init error");
+        assert_eq!(init_err, "driver missing");
+
+        let panic_err = spawn_worker(|| -> Result<DecodeFn, String> {
+            panic!("simulated init panic");
+        })
+        .err()
+        .expect("panic error");
+        assert_eq!(panic_err, "VA-API worker failed to initialize");
+
+        struct Guard(Arc<AtomicBool>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let dropped = Arc::new(AtomicBool::new(false));
+        let guard_flag = dropped.clone();
+        let mut handle = spawn_worker(move || {
+            let guard = Guard(guard_flag);
+            Ok(Box::new(move |au: &[u8], ts: u64| {
+                let _ = &guard;
+                if au.is_empty() {
+                    return Err("empty au".to_owned());
+                }
+                Ok(vec![RawNv12 {
+                    timestamp: ts,
+                    width: 2,
+                    height: 2,
+                    data: vec![1; 6],
+                }])
+            }))
+        })
+        .expect("worker handle");
+
+        let frames = handle.decode(&[0, 0, 0, 1], 77).expect("ok frame");
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].timestamp, 77);
+        assert_eq!(handle.decode(&[], 78).err().as_deref(), Some("empty au"));
+        drop(handle);
+        assert!(dropped.load(Ordering::Acquire));
     }
 }
