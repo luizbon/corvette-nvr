@@ -237,10 +237,23 @@ mod linux {
     pub(super) fn open_vaapi(codec: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {
         let va_codec =
             va_codec(codec).ok_or_else(|| format!("unsupported VA-API codec {codec:?}"))?;
+        spawn_vaapi_worker(va_codec)
+    }
+
+    fn spawn_vaapi_worker(va_codec: Codec) -> Result<Box<dyn HardwareCodec>, String> {
         let (init_tx, init_rx) = sync_channel(1);
         let (req_tx, req_rx) = sync_channel(1);
         let (rep_tx, rep_rx) = sync_channel(1);
         let worker = std::thread::spawn(move || run_worker(va_codec, init_tx, req_rx, rep_tx));
+        await_vaapi_init(init_rx, req_tx, rep_rx, worker)
+    }
+
+    fn await_vaapi_init(
+        init_rx: Receiver<Result<(), String>>,
+        req_tx: SyncSender<(Vec<u8>, u64)>,
+        rep_rx: Receiver<Reply>,
+        worker: JoinHandle<()>,
+    ) -> Result<Box<dyn HardwareCodec>, String> {
         match init_rx.recv() {
             Ok(Ok(())) => Ok(Box::new(VaapiHandle {
                 tx: Some(req_tx),
