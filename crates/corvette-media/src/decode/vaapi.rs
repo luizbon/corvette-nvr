@@ -186,9 +186,12 @@ fn finish_hw_frames(
     Ok(out)
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 type Reply = Result<Vec<RawNv12>, String>;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 type DecodeFn = Box<dyn FnMut(&[u8], u64) -> Reply>;
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 struct WorkerHandle {
     tx: Option<std::sync::mpsc::SyncSender<(Vec<u8>, u64)>>,
     rx: std::sync::mpsc::Receiver<Reply>,
@@ -219,6 +222,7 @@ impl Drop for WorkerHandle {
     }
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn spawn_worker(
     make: impl FnOnce() -> Result<DecodeFn, String> + Send + 'static,
 ) -> Result<Box<dyn HardwareCodec>, String> {
@@ -229,6 +233,7 @@ fn spawn_worker(
     await_init(init_rx, req_tx, rep_rx, worker)
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn await_init(
     init_rx: std::sync::mpsc::Receiver<Result<(), String>>,
     req_tx: std::sync::mpsc::SyncSender<(Vec<u8>, u64)>,
@@ -252,6 +257,7 @@ fn await_init(
     }
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn run_worker(
     make: impl FnOnce() -> Result<DecodeFn, String>,
     init_tx: std::sync::mpsc::SyncSender<Result<(), String>>,
