@@ -90,7 +90,8 @@ impl VideoDecoder {
             },
             None => return Ok(Vec::new()),
         };
-        let au = build_annex_b_access_unit(video, &packet.payload, is_new).ok_or_else(invalid)?;
+        let au = build_annex_b_access_unit(video, &packet.payload, is_new || packet.is_keyframe)
+            .ok_or_else(invalid)?;
         if session.pending.len() >= 32 {
             return Err(invalid());
         }
@@ -211,7 +212,8 @@ mod linux {
                 .map_err(|_| "VA-API worker stopped".to_owned())?;
             self.rx
                 .recv()
-                .map_err(|_| "VA-API worker disconnected".to_owned())?
+                .map_err(|_| "VA-API worker disconnected".to_owned())
+                .and_then(|reply| reply)
         }
     }
 
@@ -224,12 +226,17 @@ mod linux {
         }
     }
 
+    fn va_codec(codec: MediaCodec) -> Option<Codec> {
+        match codec {
+            MediaCodec::H264 => Some(Codec::H264),
+            MediaCodec::H265 => Some(Codec::H265),
+            _ => None,
+        }
+    }
+
     pub(super) fn open_vaapi(codec: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {
-        let va_codec = match codec {
-            MediaCodec::H264 => Codec::H264,
-            MediaCodec::H265 => Codec::H265,
-            other => return Err(format!("unsupported VA-API codec {other:?}")),
-        };
+        let va_codec =
+            va_codec(codec).ok_or_else(|| format!("unsupported VA-API codec {codec:?}"))?;
         let (init_tx, init_rx) = sync_channel(1);
         let (req_tx, req_rx) = sync_channel(1);
         let (rep_tx, rep_rx) = sync_channel(1);
@@ -354,8 +361,10 @@ mod tests {
     const IDR_B64: &str = "ZYiEBTyYoAA/vyddeA==";
     const P_B64: &str = "QZo4CXlg";
 
+    type CallLog = Arc<Mutex<Vec<(Vec<u8>, u64)>>>;
+
     struct MockCodec {
-        log: Arc<Mutex<Vec<(Vec<u8>, u64)>>>,
+        log: CallLog,
         script: VecDeque<Result<Vec<RawNv12>, String>>,
     }
 
@@ -464,8 +473,8 @@ mod tests {
     // @REQ-ING-003
     #[test]
     fn hardware_decoder_exports_y_and_chroma_and_handles_reordered_timestamps() {
-        static LOG: Mutex<Option<Arc<Mutex<Vec<(Vec<u8>, u64)>>>>> = Mutex::new(None);
-        let log = Arc::new(Mutex::new(Vec::new()));
+        static LOG: Mutex<Option<CallLog>> = Mutex::new(None);
+        let log: CallLog = Arc::new(Mutex::new(Vec::new()));
         *LOG.lock().expect("set log") = Some(log.clone());
 
         fn open_ok(_codec: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {

@@ -328,9 +328,9 @@ pub(super) fn nv12_to_planes(dimensions: VideoDimensions, mut data: Vec<u8>) -> 
         let half = uv_len / 2;
         let mut u = Vec::with_capacity(half);
         let mut v = Vec::with_capacity(half);
-        for pair in uv.chunks_exact(2) {
-            u.push(pair[0]);
-            v.push(pair[1]);
+        for &[u_byte, v_byte] in uv.as_chunks::<2>().0 {
+            u.push(u_byte);
+            v.push(v_byte);
         }
         Some([u, v])
     } else {

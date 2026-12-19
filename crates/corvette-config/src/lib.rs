@@ -1266,6 +1266,7 @@ mqtt_privacy:
 
 // @REQ-ING-003
 #[test]
+#[allow(clippy::expect_used)]
 fn hwaccel_defaults_to_cpu_and_requires_decode() {
     let default_cfg = CorvetteConfig::from_yaml_str(
         "cameras:\n  door:\n    streams: [{url: 'rtsp://192.0.2.1/video', roles: [detect]}]\n",
