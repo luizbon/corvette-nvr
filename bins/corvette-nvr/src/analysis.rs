@@ -6,12 +6,13 @@ use corvette_config::EffectiveCameraConfig;
 use corvette_domain::HardwareTier;
 use corvette_inference::Feedback;
 use corvette_media::{
-    PacketSubscription,
+    EncodedPacket, PacketSubscription, VideoStream,
     decode::{CpuDecoder, Luma},
 };
 use corvette_tracking::{Detector, Masks, Motion, Schedule};
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 use tokio::sync::{Semaphore, watch};
+use tokio::task::JoinSet;
 
 #[derive(Clone)]
 pub(crate) struct Plan {
@@ -53,76 +54,145 @@ impl Plan {
                 tracker: None,
             },
             previous: None,
+            source: None,
+            jobs: JoinSet::new(),
             detector: Detector::default().with_masks(self.masks.clone()),
             controls: self.controls.clone(),
-            #[cfg(unix)]
-            live: self.model.as_ref().map(|model| live::Live {
-                model: model.clone(),
-                masks: self.masks.clone(),
-            }),
         }
     }
 
     pub(crate) async fn run(self, sub: PacketSubscription) {
         let mut state = self.session();
         let mut stats = DecodeStats::default();
-        self.stats.send_replace(stats);
-        while let Some((packet, dropped)) = sub.recv_with_loss().await {
-            if dropped != stats.dropped {
+        #[cfg(unix)]
+        if let Some(model) = &self.model {
+            stats.model_load_us = model.load_us;
+        }
+        loop {
+            self.stats.send_replace(stats);
+            let Some((packet, dropped)) = state.next(&sub, &self.stats, &mut stats).await else {
+                return;
+            };
+            if dropped != stats.dropped || state.changed(&packet) {
                 state = self.session();
                 stats.dropped = dropped;
             }
+            state.source.clone_from(&packet.video);
             if !state.feedback.decode(packet.pts_us, packet.is_keyframe) {
                 stats.skipped += 1;
-                self.stats.send_replace(stats);
                 continue;
             }
+            let queued = Instant::now();
             let Ok(permit) = self.slots.clone().acquire_owned().await else {
                 return;
             };
             let policy = self.motion;
             let result = tokio::task::spawn_blocking(move || {
-                if let Some(picture) = state.decoder.push_picture(&packet)? {
-                    stats.frames += 1;
-                    let area = state.observe(picture.luma, policy, &mut stats);
-                    drop(permit);
-                    #[cfg(not(unix))]
-                    let _ = area;
-                    #[cfg(unix)]
-                    if let (Some(live), Some(area), Some(frame)) =
-                        (&state.live, area, &state.previous)
-                    {
-                        live.infer(frame, picture.chroma, area, &mut stats);
-                    }
-                }
-                Ok::<_, corvette_media::MediaError>((state, stats))
+                let _permit = permit;
+                stats.decode_wait_us = elapsed(queued);
+                let crop = state.decode(&packet, policy, &mut stats)?;
+                Ok::<_, corvette_media::MediaError>((state, stats, crop))
             })
             .await;
             match result {
-                Ok(Ok((next, counters))) => {
+                Ok(Ok((next, counters, crop))) => {
                     state = next;
                     stats = counters;
+                    #[cfg(unix)]
+                    if let (Some(model), Some(crop)) = (&self.model, crop) {
+                        model.submit(&mut state.jobs, crop, &self.masks, &mut stats);
+                    }
+                    #[cfg(not(unix))]
+                    let _ = crop;
                 }
                 _ => {
                     state = self.session();
                     stats.errors += 1;
                 }
             }
-            self.stats.send_replace(stats);
         }
     }
+}
+
+fn elapsed(start: Instant) -> u64 {
+    start.elapsed().as_micros() as u64
+}
+
+// Loss can occur while the decoder is running. Do not publish an old
+// completion just because it won the select before the next dequeue.
+fn complete(stats: &mut DecodeStats, dropped: u64, result: Option<(usize, u64)>) {
+    if dropped != stats.dropped {
+        return;
+    }
+    if let Some((count, us)) = result {
+        stats.inference_runs += 1;
+        stats.detections += count as u64;
+        stats.inference_us = us;
+    } else {
+        stats.inference_errors += 1;
+    }
+}
+
+struct Crop {
+    frame: Arc<Luma>,
+    chroma: Option<[Vec<u8>; 2]>,
+    area: corvette_tracking::Rect,
 }
 
 struct Session {
     decoder: CpuDecoder,
     feedback: Feedback,
-    previous: Option<Luma>,
+    previous: Option<Arc<Luma>>,
+    source: Option<Arc<VideoStream>>,
+    jobs: JoinSet<Option<(usize, u64)>>,
     detector: Detector,
     controls: Option<corvette_api::MqttCamera>,
-    #[cfg(unix)]
-    live: Option<live::Live>,
 }
 impl Session {
+    fn changed(&self, packet: &EncodedPacket) -> bool {
+        matches!((&self.source, &packet.video), (Some(a), Some(b)) if !Arc::ptr_eq(a, b))
+    }
+
+    // Only the current decoder session can apply a completion. A gap, hold or
+    // reconnect drops its JoinSet, even when the CPU call cannot be interrupted.
+    async fn next(
+        &mut self,
+        sub: &PacketSubscription,
+        tx: &watch::Sender<DecodeStats>,
+        stats: &mut DecodeStats,
+    ) -> Option<(Arc<EncodedPacket>, u64)> {
+        loop {
+            tokio::select! {
+                biased;
+                Some(result) = self.jobs.join_next(), if !self.jobs.is_empty() => {
+                    complete(stats, sub.dropped_count(), result.ok().flatten());
+                    tx.send_replace(*stats);
+                }
+                packet = sub.recv_with_loss() => return packet,
+            }
+        }
+    }
+
+    fn decode(
+        &mut self,
+        packet: &EncodedPacket,
+        policy: Motion,
+        stats: &mut DecodeStats,
+    ) -> Result<Option<Crop>, corvette_media::MediaError> {
+        let start = Instant::now();
+        let Some(picture) = self.decoder.push_picture(packet)? else {
+            return Ok(None);
+        };
+        stats.decode_us = elapsed(start);
+        stats.frames += 1;
+        let area = self.observe(picture.luma, policy, stats);
+        Ok(area.zip(self.previous.as_ref()).map(|(area, frame)| Crop {
+            frame: frame.clone(),
+            chroma: picture.chroma,
+            area,
+        }))
+    }
+
     fn observe(
         &mut self,
         frame: Luma,
@@ -155,7 +225,7 @@ impl Session {
         } else {
             None
         };
-        self.previous = Some(frame);
+        self.previous = Some(Arc::new(frame));
         area
     }
 }
@@ -219,11 +289,31 @@ pub(crate) fn diagnostic(out: &mut impl std::io::Write) {
 mod tests {
     #![allow(clippy::expect_used)]
     use super::{
-        Arc, CpuDecoder, DecodeStats, Detector, Feedback, HardwareTier, Luma, Motion, Plan,
-        Schedule, Semaphore, Session, watch,
+        Arc, CpuDecoder, DecodeStats, Detector, Feedback, HardwareTier, JoinSet, Luma, Motion,
+        Plan, Schedule, Semaphore, Session, watch,
     };
     use corvette_config::CorvetteConfig;
     use corvette_domain::CameraId;
+
+    // @REQ-DET-003 @REQ-ING-006
+    #[test]
+    fn completions_are_cumulative_until_a_gap_invalidates_the_worker() {
+        let mut stats = DecodeStats::default();
+        for result in [Some((2, 123)), None, Some((3, 456))] {
+            super::complete(&mut stats, 0, result);
+        }
+        super::complete(&mut stats, 1, Some((99, 789)));
+        super::complete(&mut stats, 1, None);
+        assert_eq!(
+            (
+                stats.inference_runs,
+                stats.detections,
+                stats.inference_us,
+                stats.inference_errors
+            ),
+            (2, 5, 456, 1)
+        );
+    }
 
     // @REQ-ING-002
     #[test]
@@ -262,9 +352,10 @@ mod tests {
                 tracker: None,
             },
             previous: None,
+            source: None,
+            jobs: JoinSet::new(),
             detector: Detector::default(),
-            #[cfg(unix)]
-            live: None,
+
             controls: None,
         };
         let mut stats = DecodeStats::default();

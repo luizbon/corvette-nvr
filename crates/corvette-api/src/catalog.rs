@@ -30,6 +30,9 @@ fn stream_fps(frames: u64, pts_us: i64) -> f64 {
 #[derive(Clone, Copy, Default)]
 pub struct DecodeStats {
     pub frames: u64,
+    pub decode_wait_us: u64,
+    pub decode_us: u64,
+    pub model_load_us: u64,
     pub skipped: u64,
     pub samples: u64,
     pub motion: u64,
@@ -80,6 +83,7 @@ impl Camera {
         json!({
             "eco_skipped":decode.skipped,"motion_samples":decode.samples,"motion_frames":decode.motion,
             "detection_regions":decode.regions,
+            "decode_wait_us":decode.decode_wait_us,"decode_us":decode.decode_us,"model_load_us":decode.model_load_us,
             "inference_runs":decode.inference_runs, "inference_busy":decode.inference_busy,
             "inference_errors":decode.inference_errors, "inference_us":decode.inference_us,
             "detections":decode.detections,

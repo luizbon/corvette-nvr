@@ -487,6 +487,11 @@ async fn mobilenet_runs_on_shared_rtsp_without_changing_recording() {
             let door = &stats["cameras"]["door"];
             assert_eq!(door["inference_errors"], 0, "{door}");
             if door["inference_runs"] == 1 {
+                assert_eq!(door["decode_dropped"], 0, "{door}");
+                assert!(door["model_load_us"].as_u64().expect("load") > 1);
+                for field in ["decode_us", "decode_wait_us"] {
+                    assert!(door[field].as_u64().expect("duration") > 0, "{door}");
+                }
                 assert_eq!(door["inference_busy"], 0);
                 assert_eq!(door["detections"], 2, "{door}");
                 assert!(door["inference_us"].as_u64().expect("elapsed") > 0);
@@ -497,7 +502,14 @@ async fn mobilenet_runs_on_shared_rtsp_without_changing_recording() {
         }
         rest.call("PUT", "door/privacy", &cookie, 204).await;
         let stats = rest.get("stats", &cookie, 200).await;
-        for key in ["inference_runs", "inference_us", "detections"] {
+        for key in [
+            "inference_runs",
+            "inference_us",
+            "detections",
+            "model_load_us",
+            "decode_us",
+            "decode_wait_us",
+        ] {
             assert_eq!(stats["cameras"]["door"][key], 0);
         }
         server.stop(Signal::TERM, true).await;

@@ -501,6 +501,16 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   Target v0.2.0-alpha.8 for an isolated old-host trial. Live tracking,
   object events and batched inference remain outside this preview.
 
+- [PR 24i / #169](https://github.com/luizbon/corvette-nvr/pull/169) tracks
+  #167 and partial #51, #37; follows up #36, #53, #116 and #62.
+  [Bounded motion dispatch, stale completions and decode timings](../bins/corvette-nvr/src/analysis.rs)
+  (REQ-ING-002/003/006, REQ-DET-001/003), [blocked-model tests](../bins/corvette-nvr/src/analysis/live.rs)
+  and [public RTSP recording and hold](../bins/corvette-nvr/tests/serve/live.rs)
+  (REQ-REC-001). See the PR for exact-head CRAP, affected mutation, deduplication,
+  [CI](https://github.com/luizbon/corvette-nvr/pull/169/checks) and merge status.
+  Target v0.2.0-alpha.9 for isolated validation; no old-hardware qualification
+  without successful real-stream inference and zero analysis loss.
+
 ## After M2
 
 - **M3:** Build on #26 with session hardening and auditing. Use tracked events for review aggregation, complete MQTT parity and add notifications. Add previews, exports, cases, media reconciliation, WebRTC and Birdseye. Verify Home Assistant contracts and that referenced recordings survive retention.
