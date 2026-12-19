@@ -559,4 +559,33 @@ mod tests {
         assert!(final_stats.keyframe_decode_us > 0);
         assert!(final_stats.inter_decode_us > 0);
     }
+
+    // @REQ-ING-003
+    #[tokio::test]
+    async fn plan_publishes_initial_backend_before_first_packet() {
+        use corvette_media::PacketBus;
+        let id = CameraId::new("door").expect("id");
+        let bus = PacketBus::new(id.clone());
+        let sub = bus.subscribe_decode().expect("queue");
+        let cfg =
+            CorvetteConfig::from_yaml_str("cameras: {door: {enabled: false}}").expect("config");
+        let (tx, mut rx) = watch::channel(DecodeStats::default());
+        let plan = Plan::new(
+            &cfg.effective_camera_state(&id).expect("camera"),
+            HardwareTier::EcoLegacy,
+            tx,
+            Arc::new(Semaphore::new(1)),
+        );
+        let worker = tokio::spawn(plan.run(sub));
+        let initial = *tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            rx.wait_for(|s| s.backend.is_some()),
+        )
+        .await
+        .expect("initial stats deadline")
+        .expect("worker");
+        worker.abort();
+        assert_eq!(initial.backend, Some(DecodeBackend::Cpu));
+        assert!(!initial.fallback);
+    }
 }
