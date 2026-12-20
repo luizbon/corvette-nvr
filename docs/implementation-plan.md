@@ -501,6 +501,17 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   Target v0.2.0-alpha.8 for an isolated old-host trial. Live tracking,
   object events and batched inference remain outside this preview.
 
+- [PR 25 / #168](https://github.com/luizbon/corvette-nvr/pull/168) tracks
+  partial #58 (REQ-TRK-002) and #8 (EPIC-08): `objects.filters` in config
+  (global and per camera, validated at parse), Frigate importer mapping with
+  pixel-area normalisation, and tracker-bound export
+  (`EffectiveCameraConfig::tracker_filter`).
+  [Config regressions](../crates/corvette-config/tests/object_filters.rs).
+  See the PR for exact-head CRAP, affected mutation, deduplication,
+  [CI](https://github.com/luizbon/corvette-nvr/pull/168/checks) and merge status.
+  Wiring the merged bounds into tracker construction in the live path remains
+  outstanding.
+
 ## After M2
 
 - **M3:** Build on #26 with session hardening and auditing. Use tracked events for review aggregation, complete MQTT parity and add notifications. Add previews, exports, cases, media reconciliation, WebRTC and Birdseye. Verify Home Assistant contracts and that referenced recordings survive retention.
