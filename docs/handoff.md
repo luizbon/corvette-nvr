@@ -38,20 +38,19 @@ gh run list --branch main --limit 3
   records delivered work; the [M2 plan](m2-implementation-plan.md) proposes
   review boundaries, not GitHub PR numbers. Check the actual implementation.
 
-## Last verified product checkpoint · after #174
+## Last verified product checkpoint · after #175
 
 - M1 recorder and Live shipped. M2 detection/tracking is in progress. The pilot
-  runs **v0.1.2** alongside Frigate. [Alpha.11 results](https://github.com/luizbon/corvette-nvr/issues/170#issuecomment-7878948455)
-  showed 12 analysis drops and a 340 ms keyframe on the approved 1080p/15 fps
-  relay **without** inference at 0.5 CPU / 192 MiB. Stable playback passed but
-  one other feed went offline. Recheck availability; do not promote the preview.
-- **Active: [#170](https://github.com/luizbon/corvette-nvr/issues/170)**, related
-  #37 and #51. [#174](https://github.com/luizbon/corvette-nvr/pull/174) moved
-  sampling ahead of deferred download. Next compare cold and warm keyframe
-  [timings](../README.md) after same-stream loss under unchanged limits.
-  Do not carry references across gaps. Follow [delivery](delivery.md); require
-  sustained real motion and successful inference without analysis loss before
-  recommending use. Check the issue for newer release and field results.
+  runs **v0.1.2** alongside Frigate. [Alpha.12 results](https://github.com/luizbon/corvette-nvr/issues/170#issuecomment-7879664831)
+  showed ten analysis drops and a 318 ms keyframe on the approved 1080p/15 fps
+  relay **without** inference at 0.5 CPU / 192 MiB. The backend could be masked
+  by a reset. Do not infer hardware acceleration from that trial.
+- **Active: [#176](https://github.com/luizbon/corvette-nvr/issues/176)** before
+  [#170](https://github.com/luizbon/corvette-nvr/issues/170), related #37 and #51.
+  Check the latest issue evidence. Follow [delivery](delivery.md) with the named
+  preview. Verify [decoder evidence](../README.md) on the fixture, then the same
+  relay without inference. Stop on fallback, loss or regression. Do not promote
+  without sustained real motion and successful inference without analysis loss.
 - Home Assistant is deferred. Keep the [separate MQTT integration](home-assistant.md)
   selective and opt-in; no HA-wide inventory/event forwarding or broker changes.
   In [advisory mode](../README.md#origin-controlled-streaming-pilot), the

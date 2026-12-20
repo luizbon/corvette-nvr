@@ -592,6 +592,19 @@ async fn hd_1080p_inter_frame_separates_decode_motion_skips_and_recording() {
                 assert_eq!(door["decode_dropped"], 0);
                 assert!(door["va_open_us"].as_u64().expect("device open") > 0);
                 assert_eq!(door["va_reset_us"], 0);
+                assert_eq!(door["keyframe_decode_us"], door["decode_us"]);
+                assert_eq!(door["decode_requested"], "vaapi");
+                assert_eq!(door["decode_pending"], false);
+                assert_eq!(door["va_reuses"], 0);
+                if door["decode_fallback"] == true {
+                    assert_eq!(door["decode_backend"], "cpu");
+                    assert_eq!(door["decode_fallbacks"], 1);
+                    assert_eq!(door["decode_last_failure"], "vaapi_open");
+                } else {
+                    assert_eq!(door["decode_backend"], "vaapi");
+                    assert_eq!(door["decode_fallbacks"], 0);
+                    assert_eq!(door["decode_last_failure"], "none");
+                }
                 if cfg!(not(target_os = "linux")) {
                     assert_eq!(door["decode_backend"], "cpu");
                     assert_eq!(door["decode_fallback"], true);
@@ -638,6 +651,11 @@ async fn hd_1080p_inter_frame_separates_decode_motion_skips_and_recording() {
         rest.call("PUT", "door/privacy", &cookie, 204).await;
         let stats = rest.get("stats", &cookie, 200).await;
         let door = &stats["cameras"]["door"];
+        assert_eq!(door["decode_requested"], "none");
+        assert_eq!(door["decode_last_failure"], "none");
+        assert_eq!(door["decode_pending"], false);
+        assert_eq!(door["decode_fallbacks"], 0);
+        assert_eq!(door["va_reuses"], 0);
         assert_eq!(door["decode_backend"], "none");
         assert_eq!(door["decode_fallback"], false);
         for key in [

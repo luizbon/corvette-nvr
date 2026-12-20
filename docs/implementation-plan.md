@@ -545,7 +545,17 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   after same-stream queue loss and measure keyframe phases. See [tests](../crates/corvette-media/src/decode/vaapi.rs)
   and the PR for exact-head CRAP, affected mutation, deduplication,
   [CI](https://github.com/luizbon/corvette-nvr/pull/175/checks) and merge status.
-  Target v0.2.0-alpha.12 for isolated old-host qualification, not promotion.
+  Merged as `6102278`. [Alpha.12 field evidence](https://github.com/luizbon/corvette-nvr/issues/170#issuecomment-7879664831):
+  ten drops and ambiguous backend after loss. Earlier VA-API claims on that
+  relay need requalification.
+
+- [PR 24m / #177](https://github.com/luizbon/corvette-nvr/pull/177) tracks
+  #176, partial #170 and #37 (REQ-ING-003/006). Separate requested and pending
+  state from [keyframe evidence](../crates/corvette-media/src/decode/vaapi.rs),
+  count fallback and flush reuse across gaps, and erase history on holds.
+  See the PR for exact-head CRAP, affected mutation, deduplication,
+  [CI](https://github.com/luizbon/corvette-nvr/pull/177/checks) and merge status.
+  Target v0.2.0-alpha.13 for isolated verification before closing #176.
 
 ## After M2
 

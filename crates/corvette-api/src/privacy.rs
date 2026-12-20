@@ -190,7 +190,7 @@ impl Privacy {
             tokio::spawn(async move {
                 gate.active.closed().await;
                 if let Some(feed) = feed {
-                    crate::catalog::purge(&feed.live, &feed.health);
+                    crate::catalog::purge(&feed.live, &feed.health, feed.decode.as_ref());
                 }
                 gate.reconcile(|state| state.draining = false);
             });

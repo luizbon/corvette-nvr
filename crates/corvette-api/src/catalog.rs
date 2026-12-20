@@ -29,15 +29,14 @@ fn stream_fps(frames: u64, pts_us: i64) -> f64 {
 
 #[derive(Clone, Copy, Default)]
 pub struct DecodeStats {
-    pub backend: Option<corvette_domain::DecodeBackend>,
-    pub fallback: bool,
+    pub requested: Option<corvette_domain::DecodeBackend>,
+    pub pending: bool,
+    pub evidence: corvette_media::decode::DecodeEvidence,
     pub frames: u64,
     pub keyframe_frames: u64,
     pub inter_frames: u64,
     pub decode_wait_us: u64,
     pub decode_us: u64,
-    pub keyframe_decode_us: u64,
-    pub va: corvette_media::decode::VaTimings,
     pub inter_decode_us: u64,
     pub motion_us: u64,
     pub model_load_us: u64,
@@ -88,15 +87,21 @@ impl Camera {
             .filter(|_| public)
             .map(|d| *d.borrow())
             .unwrap_or_default();
+        let evidence = decode.evidence;
         json!({
-            "decode_backend": decode.backend.map_or("none", corvette_domain::DecodeBackend::as_str),
-            "decode_fallback": decode.fallback,
+            "decode_requested": decode.requested.map_or("none", corvette_domain::DecodeBackend::as_str),
+            "decode_pending": decode.pending,
+            "decode_fallbacks": evidence.fallbacks,
+            "decode_last_failure": evidence.last_failure,
+            "va_reuses": evidence.reuses,
+            "decode_backend": evidence.backend.map_or("none", corvette_domain::DecodeBackend::as_str),
+            "decode_fallback": evidence.fallback,
             "eco_skipped":decode.skipped,"motion_samples":decode.samples,"motion_frames":decode.motion,
             "detection_regions":decode.regions,
             "decode_wait_us":decode.decode_wait_us,"decode_us":decode.decode_us,
-            "va_open_us":decode.va.open_us,"va_reset_us":decode.va.reset_us,
-            "va_submit_us":decode.va.submit_us,"va_output_us":decode.va.output_us,
-            "keyframe_decode_us":decode.keyframe_decode_us,"inter_decode_us":decode.inter_decode_us,
+            "va_open_us":evidence.va.open_us,"va_reset_us":evidence.va.reset_us,
+            "va_submit_us":evidence.va.submit_us,"va_output_us":evidence.va.output_us,
+            "keyframe_decode_us":evidence.keyframe_decode_us,"inter_decode_us":decode.inter_decode_us,
             "motion_us":decode.motion_us,"model_load_us":decode.model_load_us,
             "inference_runs":decode.inference_runs, "inference_busy":decode.inference_busy,
             "inference_errors":decode.inference_errors, "inference_us":decode.inference_us,
@@ -122,9 +127,16 @@ pub struct HealthFeed {
     pub live: Feed,
 }
 
-pub(crate) fn purge(live: &Feed, health: &watch::Sender<Option<Sample>>) {
+pub(crate) fn purge(
+    live: &Feed,
+    health: &watch::Sender<Option<Sample>>,
+    decode: Option<&watch::Sender<DecodeStats>>,
+) {
     live.purge();
     health.send_replace(None);
+    if let Some(stats) = decode {
+        stats.send_replace(DecodeStats::default());
+    }
 }
 
 impl HealthFeed {
@@ -244,7 +256,7 @@ impl Catalog {
         // A disconnected HTTP client must not leave a half-applied change.
         tokio::spawn(async move {
             let result = camera.privacy.set(hold, || {
-                purge(&camera.live, &camera.health);
+                purge(&camera.live, &camera.health, camera.decode.as_ref());
             }).await;
             tracing::info!(target:"audit", camera=%id, %user, hold, success=result.is_ok(), "camera_privacy");
             result
@@ -354,5 +366,70 @@ impl Catalog {
             "status":cam.status(),"motion":false,"objects":[],
             "config":{"enabled":cam.enabled,"detect":false,"snapshots":cam.snapshots,"record":cam.record}
         }))
+    }
+}
+
+// @REQ-ING-006 @REQ-ING-003
+#[tokio::test]
+#[allow(clippy::expect_used)]
+async fn hold_erases_decoder_history_before_re_admission() {
+    use crate::privacy::External;
+    use corvette_domain::DecodeBackend;
+    use corvette_media::decode::VaFailure;
+    let root = tempfile::tempdir().expect("root");
+    let id = CameraId::new("door").expect("camera");
+    let config = corvette_config::CorvetteConfig::from_yaml_str(
+        "https: {port: 9443, certificate: cert.pem, private_key: key.pem}\ncameras: {door: {enabled: false}}",
+    ).expect("config");
+    let mut cam = config.effective_camera_state(&id).expect("state");
+    cam.decode = true;
+    let gate = Privacy::load_policy(root.path(), &id, true, false, false).expect("policy");
+    let mut catalog = Catalog::default();
+    let feed = catalog
+        .register(config.https.as_ref().expect("https"), &cam, gate.clone())
+        .expect("feed");
+    let decoder = feed.decode.as_ref().expect("decoder");
+    for external in [false, true] {
+        decoder.send_modify(|s| {
+            s.requested = Some(DecodeBackend::Vaapi);
+            s.pending = true;
+            s.evidence.backend = Some(DecodeBackend::Cpu);
+            s.evidence.fallback = true;
+            s.evidence.last_failure = VaFailure::VaapiOpen;
+            s.evidence.fallbacks = 3;
+            s.evidence.reuses = 2;
+        });
+        let visible = &catalog.stats()["cameras"]["door"];
+        assert_eq!(visible["decode_pending"], true);
+        assert_eq!(visible["decode_backend"], "cpu");
+        assert_eq!(visible["decode_fallbacks"], 3);
+        assert_eq!(visible["va_reuses"], 2);
+        assert_eq!(visible["decode_last_failure"], "vaapi_open");
+        for hold in [true, false] {
+            if external {
+                gate.external(
+                    if hold { External::On } else { External::Clear },
+                    Some(&feed),
+                );
+            } else {
+                catalog
+                    .set_hold(id.clone(), "admin".into(), hold)
+                    .await
+                    .expect("change");
+            }
+            if !hold {
+                tokio::time::timeout(std::time::Duration::from_secs(1), gate.admitted())
+                    .await
+                    .expect("resume");
+            }
+            let hidden = &catalog.stats()["cameras"]["door"];
+            assert_eq!(hidden["decode_requested"], "none");
+            assert_eq!(hidden["decode_pending"], false);
+            assert_eq!(hidden["decode_backend"], "none");
+            assert_eq!(hidden["decode_fallback"], false);
+            assert_eq!(hidden["decode_fallbacks"], 0);
+            assert_eq!(hidden["va_reuses"], 0);
+            assert_eq!(hidden["decode_last_failure"], "none");
+        }
     }
 }

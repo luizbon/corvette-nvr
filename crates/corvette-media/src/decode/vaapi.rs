@@ -18,6 +18,30 @@ pub struct VaTimings {
     pub output_us: u64,
 }
 
+/// Bounded labels only; raw driver diagnostics do not belong in camera stats.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VaFailure {
+    #[default]
+    None,
+    VaapiOpen,
+    VaapiReset,
+}
+
+/// Owned by one analysis admission, not by an individual decoder worker.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DecodeEvidence {
+    // Last successful keyframe submission (including delayed output).
+    pub backend: Option<DecodeBackend>,
+    pub fallback: bool,
+    pub keyframe_decode_us: u64,
+    pub va: VaTimings,
+    // Cumulative across gaps, even if decoding subsequently fails.
+    pub fallbacks: u64,
+    pub reuses: u64,
+    pub last_failure: VaFailure,
+}
+
 fn timed<T>(us: &mut u64, work: impl FnOnce() -> T) -> T {
     let start = Instant::now();
     let result = work();
@@ -158,13 +182,33 @@ impl VideoDecoder {
     pub fn push_sampled(
         &mut self,
         packet: &EncodedPacket,
-        mut select: impl FnMut(i64, bool) -> bool,
+        select: impl FnMut(i64, bool) -> bool,
     ) -> Result<Vec<Picture>, MediaError> {
+        self.push_observed(packet, select, &mut DecodeEvidence::default())
+            .map(|(pictures, _)| pictures)
+    }
+
+    /// Like `push_sampled`, returning the elapsed submission time (µs) and
+    /// retaining keyframe evidence across worker resets within one admission.
+    pub fn push_observed(
+        &mut self,
+        packet: &EncodedPacket,
+        mut select: impl FnMut(i64, bool) -> bool,
+        evidence: &mut DecodeEvidence,
+    ) -> Result<(Vec<Picture>, u64), MediaError> {
+        let mut duration = 0;
         self.timings = VaTimings::default();
-        match self.active {
+        let pictures = timed(&mut duration, || match self.active {
             DecodeBackend::Cpu => self.push_cpu(packet, &mut select),
-            DecodeBackend::Vaapi => self.push_hw(packet, &mut select),
+            DecodeBackend::Vaapi => self.push_hw(packet, &mut select, evidence),
+        })?;
+        if packet.is_keyframe {
+            evidence.backend = Some(self.active);
+            evidence.fallback = self.fallback;
+            evidence.keyframe_decode_us = duration;
+            evidence.va = self.timings;
         }
+        Ok((pictures, duration))
     }
 
     fn push_cpu(
@@ -184,15 +228,20 @@ impl VideoDecoder {
         &mut self,
         packet: &EncodedPacket,
         select: &mut dyn FnMut(i64, bool) -> bool,
+        evidence: &mut DecodeEvidence,
     ) -> Result<Vec<Picture>, MediaError> {
         let video = packet.video.as_ref().ok_or_else(invalid)?;
         let (expected_dims, _) = validate_stream_bounds(video).ok_or_else(invalid)?;
         let previous = self.hw.take();
         let mut session = match previous.filter(|s| Arc::ptr_eq(&s.video, video)) {
             Some(s) => s,
-            None if packet.is_keyframe => match self.open_hw_session(video) {
+            None if packet.is_keyframe => match self.open_hw_session(video, evidence) {
                 Ok(session) => session,
-                Err(reason) => return self.fallback_to_cpu(packet, &reason, select),
+                Err(reason) => {
+                    evidence.last_failure = VaFailure::VaapiOpen;
+                    evidence.fallbacks += 1;
+                    return self.fallback_to_cpu(packet, &reason, select);
+                }
             },
             None => return Ok(Vec::new()),
         };
@@ -230,11 +279,18 @@ impl VideoDecoder {
     fn acquire_codec(
         &mut self,
         video: &Arc<VideoStream>,
+        evidence: &mut DecodeEvidence,
     ) -> Result<Box<dyn HardwareCodec>, String> {
         if let Some(mut warm) = self.warm.take().filter(|w| w.matches(video)) {
             match timed(&mut self.timings.reset_us, || warm.codec.reset()) {
-                Ok(()) => return Ok(warm.codec),
-                Err(_) => tracing::warn!("VA-API reset failed; reopening worker"),
+                Ok(()) => {
+                    evidence.reuses += 1;
+                    return Ok(warm.codec);
+                }
+                Err(_) => {
+                    evidence.last_failure = VaFailure::VaapiReset;
+                    tracing::warn!("VA-API reset failed; reopening worker");
+                }
             }
         }
         timed(&mut self.timings.open_us, || {
@@ -242,8 +298,12 @@ impl VideoDecoder {
         })
     }
 
-    fn open_hw_session(&mut self, video: &Arc<VideoStream>) -> Result<HwSession, String> {
-        let codec = self.acquire_codec(video)?;
+    fn open_hw_session(
+        &mut self,
+        video: &Arc<VideoStream>,
+        evidence: &mut DecodeEvidence,
+    ) -> Result<HwSession, String> {
+        let codec = self.acquire_codec(video, evidence)?;
         Ok(HwSession {
             video: video.clone(),
             generation: Arc::new(()),
@@ -859,16 +919,27 @@ mod tests {
                 .is_empty()
         );
 
-        // IDR buffered (0 frames emitted yet), then P-frame emits both with original PTS/keyframe flags.
+        // Even when output is deferred, phases and total must move together.
+        let mut evidence = DecodeEvidence::default();
+        let key = h264_packet(Some(stream.clone()), 100_000, true, IDR_B64);
         assert!(
             decoder
-                .push_pictures(&h264_packet(Some(stream.clone()), 100_000, true, IDR_B64))
+                .push_observed(&key, |_, _| true, &mut evidence)
                 .expect("idr")
+                .0
                 .is_empty()
         );
-        let pics = decoder
-            .push_pictures(&h264_packet(Some(stream.clone()), 200_000, false, P_B64))
+        assert_eq!(evidence.backend, Some(DecodeBackend::Vaapi));
+        assert!(!evidence.fallback);
+        assert!(evidence.keyframe_decode_us > 0);
+        assert_eq!(evidence.va, decoder.timings());
+        assert!(evidence.va.open_us > 0 && evidence.va.submit_us > 0);
+        let submitted = evidence;
+        let inter = h264_packet(Some(stream.clone()), 200_000, false, P_B64);
+        let (pics, _) = decoder
+            .push_observed(&inter, |_, _| true, &mut evidence)
             .expect("p-frame");
+        assert_eq!(evidence, submitted);
         assert_eq!(pics.len(), 2);
         assert!(pics[0].is_keyframe);
         assert_eq!(pics[0].luma.pts_us, 100_000);
@@ -933,6 +1004,60 @@ mod tests {
         let fresh = decoder.after_loss(None);
         assert_eq!(fresh.active_backend(), DecodeBackend::Vaapi);
         assert!(!fresh.is_fallback());
+    }
+
+    // @REQ-ING-003
+    #[test]
+    fn failed_open_then_loss_and_skipped_inter_keep_the_cpu_snapshot() {
+        let stream = h264_stream();
+        let mut decoder =
+            VideoDecoder::with_opener(DecodeBackend::Vaapi, |_| Err("driver detail".into()));
+        let mut evidence = DecodeEvidence::default();
+        let key = h264_packet(Some(stream.clone()), 0, true, IDR_B64);
+        let inter = h264_packet(Some(stream.clone()), 1, false, P_B64);
+        let (pics, _) = decoder
+            .push_observed(&key, |_, _| true, &mut evidence)
+            .expect("cpu");
+        assert_eq!(pics.len(), 1);
+        assert_eq!(evidence.backend, Some(DecodeBackend::Cpu));
+        assert!(evidence.fallback && evidence.keyframe_decode_us > 0);
+        assert_eq!(evidence.fallbacks, 1);
+        assert_eq!(evidence.reuses, 0);
+        assert_eq!(evidence.last_failure, VaFailure::VaapiOpen);
+        assert!(evidence.va.open_us > 0);
+        assert_eq!(evidence.va.submit_us, 0);
+        let cpu = evidence;
+        decoder = decoder.after_loss(Some(&stream));
+        assert_eq!(decoder.active_backend(), DecodeBackend::Vaapi);
+        assert!(
+            decoder
+                .push_observed(&inter, |_, _| true, &mut evidence)
+                .expect("skip")
+                .0
+                .is_empty()
+        );
+        assert_eq!(evidence, cpu);
+        decoder
+            .push_observed(&key, |_, _| false, &mut evidence)
+            .expect("retry");
+        decoder
+            .push_observed(&key, |_, _| false, &mut evidence)
+            .expect("still cpu");
+        assert_eq!(evidence.fallbacks, 2);
+        assert_eq!(evidence.va, VaTimings::default());
+        assert_eq!(evidence.last_failure, VaFailure::VaapiOpen);
+        assert!(evidence.fallback);
+        // Even an invalid CPU payload must not conceal the open failure.
+        let mut bad = key;
+        bad.payload = Default::default();
+        assert!(
+            decoder
+                .after_loss(None)
+                .push_observed(&bad, |_, _| true, &mut evidence)
+                .is_err()
+        );
+        assert_eq!(evidence.fallbacks, 3);
+        assert_eq!(evidence.va, VaTimings::default());
     }
 
     // @REQ-ING-003 @REQ-SEC-009
@@ -1080,7 +1205,13 @@ mod tests {
         assert!(decoder.push_pictures(&inter).expect("skip").is_empty());
         assert_eq!(decoder.timings(), VaTimings::default());
         decoder = decoder.after_loss(Some(&stream));
-        let second = decoder.push_pictures(&idr(2)).expect("second");
+        let mut evidence = DecodeEvidence::default();
+        let (second, _) = decoder
+            .push_observed(&idr(2), |_, _| true, &mut evidence)
+            .expect("second");
+        assert_eq!(evidence.reuses, 1);
+        assert_eq!(evidence.fallbacks, 0);
+        assert_eq!(evidence.last_failure, VaFailure::None);
         assert_eq!((second[0].luma.y[0], second[0].luma.pts_us), (11, 2));
         assert!(!Arc::ptr_eq(
             &first[0].luma.generation,
@@ -1092,7 +1223,10 @@ mod tests {
         assert!(decoder.hw.as_ref().expect("hw").pending.is_empty());
         decoder = decoder.after_loss(Some(&stream));
         let other = h264_packet(Some(h264_stream()), 3, true, IDR_B64);
-        let third = decoder.push_pictures(&other).expect("other source");
+        let (third, _) = decoder
+            .push_observed(&other, |_, _| true, &mut evidence)
+            .expect("other source");
+        assert_eq!(evidence.reuses, 1);
         assert_eq!(third[0].luma.y[0], 10);
         assert_eq!(decoder.timings().reset_us, 0);
         assert!(decoder.timings().open_us > 0);
@@ -1123,7 +1257,17 @@ mod tests {
         let packet = h264_packet(Some(h264_stream()), 0, true, IDR_B64);
         assert_eq!(decoder.push_pictures(&packet).expect("initial").len(), 1);
         decoder = decoder.after_loss(packet.video.as_ref());
-        assert_eq!(decoder.push_pictures(&packet).expect("reopened").len(), 1);
+        let mut evidence = DecodeEvidence::default();
+        assert_eq!(
+            decoder
+                .push_observed(&packet, |_, _| true, &mut evidence)
+                .expect("reopened")
+                .0
+                .len(),
+            1
+        );
+        assert_eq!(evidence.reuses, 0);
+        assert_eq!(evidence.last_failure, VaFailure::VaapiReset);
         assert!(decoder.timings().reset_us > 0 && decoder.timings().open_us > 0);
     }
 }

@@ -130,7 +130,7 @@ On analysis queue loss, Corvette starts a fresh motion and scheduling session.
 Only a keyframe from the same stream can reuse a VA-API worker. The worker
 flushes its reference pictures and discards all delayed output before reuse;
 failed resets force a fresh open. Stream changes and holds do not reuse it.
-Authenticated stats for the last successfully processed keyframe include
+Authenticated stats for the last successful keyframe submission include
 `va_open_us` (device/worker setup), `va_reset_us` (flush), `va_submit_us`
 (submission, driver processing and any eager readback) and `va_output_us`
 (output validation, sampling, deferred download and plane conversion).
@@ -164,12 +164,23 @@ color), `inference_us` (last successful duration in microseconds) and
 `detections` (cumulative boxes after label masks, not distinct objects).
 `model_load_us` measures shared model startup. `decode_wait_us` measures
 admission and blocking-thread dispatch after dequeue; `decode_us` measures
-the last successful picture decode, excluding motion. `keyframe_decode_us` and
-`inter_decode_us` separate keyframe and inter-frame decode latency,
-`keyframe_frames` and `inter_frames` separate their decoded counts, `motion_us`
-measures luma differencing and region planning, and `decode_backend` (`none`,
-`cpu`, `vaapi`) plus `decode_fallback` report the active decoder and fallback
-state. All timings are wall-clock microseconds, not CPU time. Compare the first
+the last submission that emitted a picture, excluding motion. `inter_decode_us`
+measures the last such inter-frame submission. `keyframe_frames` and `inter_frames`
+count pictures by original type. `motion_us` measures luma differencing and
+region planning.
+
+- `decode_requested` is the configured backend. `decode_pending` means the
+  current worker still needs a successful keyframe submission.
+- `decode_backend` (`none` until success, then `cpu` or `vaapi`), `decode_fallback`,
+  `keyframe_decode_us` and the VA phases describe **one** successful keyframe
+  submission, even if output was deferred. A gap preserves that snapshot while
+  the next worker is pending. A requested backend is not proof of hardware use.
+- `decode_fallbacks` counts failed hardware opens that switched to CPU, not CPU
+  frames. `va_reuses` counts successful reference flushes. `decode_last_failure`
+  reports the last worker setup failure (`none`, `vaapi_open` or `vaapi_reset`),
+  not a driver diagnosis. These survive queue loss and reset on a new admission.
+
+All timings are wall-clock microseconds, not CPU time. Compare the first
 and subsequent `inference_us` readings on an isolated input to distinguish cold
 and warm inference.
 A privacy hold clears these readings. No tracking, object journal, MQTT

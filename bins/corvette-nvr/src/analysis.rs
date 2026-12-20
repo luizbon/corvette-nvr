@@ -66,7 +66,8 @@ impl Plan {
     pub(crate) async fn run(self, sub: PacketSubscription) {
         let mut state = self.session();
         let mut stats = DecodeStats {
-            backend: Some(state.decoder.active_backend()),
+            requested: Some(self.hwaccel),
+            pending: true,
             ..DecodeStats::default()
         };
         #[cfg(unix)]
@@ -83,8 +84,7 @@ impl Plan {
                 next.decoder = state.decoder.after_loss(packet.video.as_ref());
                 state = next;
                 stats.dropped = dropped;
-                stats.backend = Some(state.decoder.active_backend());
-                stats.fallback = state.decoder.is_fallback();
+                stats.pending = true;
             }
             state.source.clone_from(&packet.video);
             if !state.feedback.decode(packet.pts_us, packet.is_keyframe) {
@@ -99,8 +99,10 @@ impl Plan {
             let result = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
                 stats.decode_wait_us = elapsed(queued);
-                let crops = state.decode(&packet, policy, &mut stats)?;
-                Ok::<_, corvette_media::MediaError>((state, stats, crops))
+                match state.decode(&packet, policy, &mut stats) {
+                    Ok(crops) => Ok((state, stats, crops)),
+                    Err(_) => Err(stats.evidence),
+                }
             })
             .await;
             match result {
@@ -116,11 +118,14 @@ impl Plan {
                     #[cfg(not(unix))]
                     let _ = crops;
                 }
-                _ => {
+                failed => {
+                    // Keep hardware events even if the fallback picture was invalid.
+                    if let Ok(Err(evidence)) = failed {
+                        stats.evidence = evidence;
+                    }
                     state = self.session();
                     stats.errors += 1;
-                    stats.backend = Some(state.decoder.active_backend());
-                    stats.fallback = state.decoder.is_fallback();
+                    stats.pending = true;
                 }
             }
         }
@@ -192,30 +197,28 @@ impl Session {
         policy: Motion,
         stats: &mut DecodeStats,
     ) -> Result<Vec<Crop>, corvette_media::MediaError> {
-        let start = Instant::now();
         let before = stats.frames;
-        let pictures = self.decoder.push_sampled(packet, |pts, key| {
-            stats.frames += 1;
-            if key {
-                stats.keyframe_frames += 1;
-            } else {
-                stats.inter_frames += 1;
-            }
-            self.feedback.schedule.sample(pts)
-        })?;
-        stats.backend = Some(self.decoder.active_backend());
-        stats.fallback = self.decoder.is_fallback();
+        let (pictures, decode_us) = self.decoder.push_observed(
+            packet,
+            |pts, key| {
+                stats.frames += 1;
+                if key {
+                    stats.keyframe_frames += 1;
+                } else {
+                    stats.inter_frames += 1;
+                }
+                self.feedback.schedule.sample(pts)
+            },
+            &mut stats.evidence,
+        )?;
         if packet.is_keyframe {
-            stats.va = self.decoder.timings();
+            stats.pending = false;
         }
         if stats.frames == before {
             return Ok(Vec::new());
         }
-        let decode_us = elapsed(start);
         stats.decode_us = decode_us;
-        if packet.is_keyframe {
-            stats.keyframe_decode_us = decode_us;
-        } else {
+        if !packet.is_keyframe {
             stats.inter_decode_us = decode_us;
         }
         let mut crops = Vec::new();
@@ -473,7 +476,7 @@ mod tests {
             (final_stats.dropped, final_stats.frames, final_stats.skipped),
             (2, 0, 0)
         );
-        assert_eq!(final_stats.backend, Some(DecodeBackend::Cpu));
+        assert_eq!(final_stats.evidence.backend, None);
     }
 
     // @REQ-ING-003 @REQ-FND-003 @REQ-ING-002
@@ -525,6 +528,18 @@ mod tests {
             out.into()
         };
 
+        let packet = |idx: i64, is_keyframe, nal: &[u8]| {
+            Arc::new(EncodedPacket {
+                camera_id: id.clone(),
+                role: corvette_domain::StreamRole::Detect,
+                codec: MediaCodec::H264,
+                video: Some(video.clone()),
+                pts_us: idx * 200_000,
+                dts_us: idx * 200_000,
+                is_keyframe,
+                payload: frame_payload(nal),
+            })
+        };
         // 6 packets into capacity-4 queue: evicts 2 packets (IDR0 + P1), leaving P2, P3, IDR4, P5.
         // P2 and P3 must be discarded cleanly without errors until IDR4 establishes a fresh reference.
         for (idx, is_keyframe, nal) in [
@@ -535,17 +550,7 @@ mod tests {
             (4, true, idr.as_slice()),
             (5, false, p.as_slice()),
         ] {
-            let pkt = EncodedPacket {
-                camera_id: id.clone(),
-                role: corvette_domain::StreamRole::Detect,
-                codec: MediaCodec::H264,
-                video: Some(video.clone()),
-                pts_us: idx * 200_000,
-                dts_us: idx * 200_000,
-                is_keyframe,
-                payload: frame_payload(nal),
-            };
-            bus.publish(Arc::new(pkt));
+            bus.publish(packet(idx, is_keyframe, nal));
         }
 
         let worker = tokio::spawn(plan.run(sub));
@@ -556,20 +561,36 @@ mod tests {
         .await
         .expect("decoder deadline")
         .expect("worker");
-        worker.abort();
         assert_eq!(final_stats.dropped, 2);
         assert_eq!(final_stats.errors, 0);
-        assert_eq!(final_stats.backend, Some(DecodeBackend::Cpu));
-        assert!(!final_stats.fallback);
+        assert_eq!(final_stats.evidence.backend, Some(DecodeBackend::Cpu));
+        assert!(!final_stats.evidence.fallback);
         assert_eq!(final_stats.keyframe_frames, 1);
         assert_eq!(final_stats.inter_frames, 1);
-        assert!(final_stats.keyframe_decode_us > 0);
+        assert!(final_stats.evidence.keyframe_decode_us > 0);
         assert!(final_stats.inter_decode_us > 0);
+        assert!(!final_stats.pending);
+
+        // No await: the current-thread runtime cannot drain these before eviction.
+        for idx in 6..11 {
+            bus.publish(packet(idx, false, &p));
+        }
+        let gap = *tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            rx.wait_for(|s| s.dropped == 3),
+        )
+        .await
+        .expect("next gap")
+        .expect("worker");
+        worker.abort();
+        assert!(gap.pending);
+        assert_eq!(gap.frames, 2);
+        assert_eq!(gap.evidence, final_stats.evidence);
     }
 
     // @REQ-ING-003
     #[tokio::test]
-    async fn plan_publishes_initial_backend_before_first_packet() {
+    async fn plan_reports_request_without_claiming_a_backend_before_the_first_packet() {
         use corvette_media::PacketBus;
         let id = CameraId::new("door").expect("id");
         let bus = PacketBus::new(id.clone());
@@ -586,13 +607,14 @@ mod tests {
         let worker = tokio::spawn(plan.run(sub));
         let initial = *tokio::time::timeout(
             std::time::Duration::from_secs(2),
-            rx.wait_for(|s| s.backend.is_some()),
+            rx.wait_for(|s| s.requested.is_some()),
         )
         .await
         .expect("initial stats deadline")
         .expect("worker");
         worker.abort();
-        assert_eq!(initial.backend, Some(DecodeBackend::Cpu));
-        assert!(!initial.fallback);
+        assert_eq!(initial.requested, Some(DecodeBackend::Cpu));
+        assert!(initial.pending);
+        assert_eq!(initial.evidence, Default::default());
     }
 }
