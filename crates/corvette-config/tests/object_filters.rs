@@ -114,6 +114,14 @@ fn frigate_import_maps_objects_and_normalises_pixel_areas() {
             .min_score,
         Some(0.7)
     );
+    // min_score set directly must not report a threshold mapping.
+    assert!(
+        !report
+            .diagnostics
+            .iter()
+            .any(|d| d.path.ends_with(".threshold")),
+        "min_score without threshold emits no threshold diagnostic"
+    );
 }
 // @REQ-TRK-002
 #[test]
