@@ -126,6 +126,18 @@ uses eager VA-API readback for that session. Both modes count all decoded
 frames, not only motion samples. Check `decode_dropped` under sustained load;
 hardware decode alone does not establish that a camera is sustainable.
 
+On analysis queue loss, Corvette starts a fresh motion and scheduling session.
+Only a keyframe from the same stream can reuse a VA-API worker. The worker
+flushes its reference pictures and discards all delayed output before reuse;
+failed resets force a fresh open. Stream changes and holds do not reuse it.
+Authenticated stats for the last successfully processed keyframe include
+`va_open_us` (device/worker setup), `va_reset_us` (flush), `va_submit_us`
+(submission, driver processing and any eager readback) and `va_output_us`
+(output validation, sampling, deferred download and plane conversion).
+Zero means that phase did not run. A nonzero output time alone does not
+prove a download. These wall times exclude motion and are not additive GPU
+counters. Both reset and open can be nonzero after a failed reset.
+
 **Optional live MobileNet (Unix, CPU).** Place the reviewed
 [`mobilenet.tflite`](crates/corvette-inference/fixtures/coral/README.md)
 as a regular file beside the YAML, not a symlink. Set both `decode: true`

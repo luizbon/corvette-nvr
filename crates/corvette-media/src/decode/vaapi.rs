@@ -7,6 +7,23 @@ use crate::{EncodedPacket, MediaCodec, MediaError, VideoDimensions, VideoStream}
 use corvette_domain::DecodeBackend;
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::Instant;
+
+/// Wall time per hardware submission. Zero means the phase did not run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VaTimings {
+    pub open_us: u64,
+    pub reset_us: u64,
+    pub submit_us: u64,
+    pub output_us: u64,
+}
+
+fn timed<T>(us: &mut u64, work: impl FnOnce() -> T) -> T {
+    let start = Instant::now();
+    let result = work();
+    *us = (start.elapsed().as_micros() as u64).max(1);
+    result
+}
 
 pub(super) struct RawNv12 {
     pub(super) timestamp: u64,
@@ -38,6 +55,7 @@ impl RawNv12 {
 }
 
 pub(super) trait HardwareCodec: Send {
+    fn reset(&mut self) -> Result<(), String>;
     fn decode(&mut self, access_unit: &[u8], timestamp: u64) -> Result<Vec<RawNv12>, String>;
 }
 
@@ -50,6 +68,19 @@ pub struct VideoDecoder {
     opener: Opener,
     cpu: CpuDecoder,
     hw: Option<HwSession>,
+    warm: Option<WarmWorker>,
+    timings: VaTimings,
+}
+
+struct WarmWorker {
+    video: Arc<VideoStream>,
+    codec: Box<dyn HardwareCodec>,
+}
+
+impl WarmWorker {
+    fn matches(&self, video: &Arc<VideoStream>) -> bool {
+        Arc::ptr_eq(&self.video, video)
+    }
 }
 
 struct HwSession {
@@ -74,7 +105,35 @@ impl VideoDecoder {
             opener,
             cpu: CpuDecoder::default(),
             hw: None,
+            warm: None,
+            timings: VaTimings::default(),
         }
+    }
+
+    /// Invalidate all presentation and CPU state immediately. Only the next
+    /// keyframe of the very same stream can reclaim a worker, after a DPB flush.
+    #[must_use]
+    pub fn after_loss(self, source: Option<&Arc<VideoStream>>) -> Self {
+        let requested = if self.fallback {
+            DecodeBackend::Vaapi
+        } else {
+            self.active
+        };
+        let mut next = Self::with_opener(requested, self.opener);
+        next.warm = self
+            .hw
+            .map(|s| WarmWorker {
+                video: s.video,
+                codec: s.codec,
+            })
+            .or(self.warm)
+            .filter(|w| source.is_some_and(|v| w.matches(v)));
+        next
+    }
+
+    #[must_use]
+    pub const fn timings(&self) -> VaTimings {
+        self.timings
     }
 
     /// Returns the currently active decode backend.
@@ -101,6 +160,7 @@ impl VideoDecoder {
         packet: &EncodedPacket,
         mut select: impl FnMut(i64, bool) -> bool,
     ) -> Result<Vec<Picture>, MediaError> {
+        self.timings = VaTimings::default();
         match self.active {
             DecodeBackend::Cpu => self.push_cpu(packet, &mut select),
             DecodeBackend::Vaapi => self.push_hw(packet, &mut select),
@@ -146,7 +206,9 @@ impl VideoDecoder {
         session
             .pending
             .push_back((seq, packet.pts_us, packet.is_keyframe));
-        let raw_frames = match session.codec.decode(&au, seq) {
+        let raw_frames = match timed(&mut self.timings.submit_us, || {
+            session.codec.decode(&au, seq)
+        }) {
             Ok(frames) => frames,
             Err(reason) => {
                 tracing::warn!(
@@ -158,13 +220,30 @@ impl VideoDecoder {
                 return Err(invalid());
             }
         };
-        let pictures = finish_hw_frames(&mut session, packet, expected_dims, raw_frames, select)?;
+        let pictures = timed(&mut self.timings.output_us, || {
+            finish_hw_frames(&mut session, packet, expected_dims, raw_frames, select)
+        })?;
         self.hw = Some(session);
         Ok(pictures)
     }
 
-    fn open_hw_session(&self, video: &Arc<VideoStream>) -> Result<HwSession, String> {
-        let codec = (self.opener)(video.descriptor.codec)?;
+    fn acquire_codec(
+        &mut self,
+        video: &Arc<VideoStream>,
+    ) -> Result<Box<dyn HardwareCodec>, String> {
+        if let Some(mut warm) = self.warm.take().filter(|w| w.matches(video)) {
+            match timed(&mut self.timings.reset_us, || warm.codec.reset()) {
+                Ok(()) => return Ok(warm.codec),
+                Err(_) => tracing::warn!("VA-API reset failed; reopening worker"),
+            }
+        }
+        timed(&mut self.timings.open_us, || {
+            (self.opener)(video.descriptor.codec)
+        })
+    }
+
+    fn open_hw_session(&mut self, video: &Arc<VideoStream>) -> Result<HwSession, String> {
+        let codec = self.acquire_codec(video)?;
         Ok(HwSession {
             video: video.clone(),
             generation: Arc::new(()),
@@ -241,25 +320,42 @@ fn finish_hw_frames(
     Ok(out)
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(any(target_os = "linux", test))]
 type Reply = Result<Vec<RawNv12>, String>;
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-type DecodeFn = Box<dyn FnMut(&[u8], u64) -> Reply>;
+#[cfg(any(target_os = "linux", test))]
+enum Command {
+    Submit(Vec<u8>, u64),
+    Reset,
+}
+#[cfg(any(target_os = "linux", test))]
+type DecodeFn = Box<dyn FnMut(Command) -> Reply>;
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(any(target_os = "linux", test))]
 struct WorkerHandle {
-    tx: Option<std::sync::mpsc::SyncSender<(Vec<u8>, u64)>>,
+    tx: Option<std::sync::mpsc::SyncSender<Command>>,
     rx: std::sync::mpsc::Receiver<Reply>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
+#[cfg(any(target_os = "linux", test))]
 impl HardwareCodec for WorkerHandle {
+    fn reset(&mut self) -> Result<(), String> {
+        self.request(Command::Reset).map(drop)
+    }
+
     fn decode(&mut self, access_unit: &[u8], timestamp: u64) -> Reply {
+        self.request(Command::Submit(access_unit.to_vec(), timestamp))
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl WorkerHandle {
+    fn request(&mut self, command: Command) -> Reply {
         let tx = self
             .tx
             .as_ref()
             .ok_or_else(|| "VA-API worker closed".to_owned())?;
-        tx.send((access_unit.to_vec(), timestamp))
+        tx.send(command)
             .map_err(|_| "VA-API worker stopped".to_owned())?;
         self.rx
             .recv()
@@ -268,6 +364,7 @@ impl HardwareCodec for WorkerHandle {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 impl Drop for WorkerHandle {
     fn drop(&mut self) {
         self.tx.take();
@@ -277,7 +374,7 @@ impl Drop for WorkerHandle {
     }
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(any(target_os = "linux", test))]
 fn spawn_worker(
     make: impl FnOnce() -> Result<DecodeFn, String> + Send + 'static,
 ) -> Result<Box<dyn HardwareCodec>, String> {
@@ -288,10 +385,10 @@ fn spawn_worker(
     await_init(init_rx, req_tx, rep_rx, worker)
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(any(target_os = "linux", test))]
 fn await_init(
     init_rx: std::sync::mpsc::Receiver<Result<(), String>>,
-    req_tx: std::sync::mpsc::SyncSender<(Vec<u8>, u64)>,
+    req_tx: std::sync::mpsc::SyncSender<Command>,
     rep_rx: std::sync::mpsc::Receiver<Reply>,
     worker: std::thread::JoinHandle<()>,
 ) -> Result<Box<dyn HardwareCodec>, String> {
@@ -312,11 +409,11 @@ fn await_init(
     }
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(any(target_os = "linux", test))]
 fn run_worker(
     make: impl FnOnce() -> Result<DecodeFn, String>,
     init_tx: std::sync::mpsc::SyncSender<Result<(), String>>,
-    req_rx: std::sync::mpsc::Receiver<(Vec<u8>, u64)>,
+    req_rx: std::sync::mpsc::Receiver<Command>,
     rep_tx: std::sync::mpsc::SyncSender<Reply>,
 ) {
     let mut decode = match make() {
@@ -329,8 +426,8 @@ fn run_worker(
             return;
         }
     };
-    while let Ok((au, ts)) = req_rx.recv() {
-        if rep_tx.send(decode(&au, ts)).is_err() {
+    while let Ok(command) = req_rx.recv() {
+        if rep_tx.send(decode(command)).is_err() {
             break;
         }
     }
@@ -390,12 +487,19 @@ fn open_vaapi(codec: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {
             })
             .map_err(|err| format!("{err:#}"))?;
             let mut export = true;
-            Ok(Box::new(move |au: &[u8], ts: u64| {
+            Ok(Box::new(move |command| {
+                let Command::Submit(au, ts) = command else {
+                    // flush() resets reference and order state; never publish its tail.
+                    return decoder
+                        .flush()
+                        .map(|_| Vec::new())
+                        .map_err(|e| format!("{e:#}"));
+                };
                 readback(
                     &mut decoder,
                     &mut export,
-                    au,
-                    |d| match d.decode_exported(au, ts) {
+                    &au,
+                    |d| match d.decode_exported(&au, ts) {
                         Ok(frames) => Ok(Some(frames.into_iter().map(deferred).collect())),
                         Err(DecodeExportedError::Export(
                             ExportError::ExportPrime(_) | ExportError::UnexpectedFourcc(_),
@@ -480,6 +584,9 @@ mod tests {
     }
 
     impl HardwareCodec for MockCodec {
+        fn reset(&mut self) -> Result<(), String> {
+            panic!("unexpected reset")
+        }
         fn decode(&mut self, access_unit: &[u8], timestamp: u64) -> Result<Vec<RawNv12>, String> {
             self.log
                 .lock()
@@ -823,6 +930,9 @@ mod tests {
             .expect("cpu p-frame after fallback");
         assert_eq!(p_pics.len(), 1);
         assert!(!p_pics[0].is_keyframe);
+        let fresh = decoder.after_loss(None);
+        assert_eq!(fresh.active_backend(), DecodeBackend::Vaapi);
+        assert!(!fresh.is_fallback());
     }
 
     // @REQ-ING-003 @REQ-SEC-009
@@ -915,7 +1025,10 @@ mod tests {
         let guard_flag = dropped.clone();
         let mut handle = spawn_worker(move || {
             let guard = Guard(guard_flag);
-            Ok(Box::new(move |au: &[u8], ts: u64| {
+            Ok(Box::new(move |command| {
+                let Command::Submit(au, ts) = command else {
+                    panic!("unexpected reset")
+                };
                 let _ = &guard;
                 if au.is_empty() {
                     return Err("empty au".to_owned());
@@ -931,5 +1044,86 @@ mod tests {
         assert_eq!(handle.decode(&[], 78).err().as_deref(), Some("empty au"));
         drop(handle);
         assert!(dropped.load(Ordering::Acquire));
+    }
+    // @REQ-ING-002 @REQ-ING-003
+    #[test]
+    fn loss_reuses_only_the_same_stream_worker_after_flushing_references() {
+        fn open(_: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {
+            spawn_worker(|| {
+                let mut fresh = true;
+                let mut value = 10;
+                Ok(Box::new(move |command| match command {
+                    Command::Reset => {
+                        fresh = true;
+                        value += 1;
+                        Ok(Vec::new())
+                    }
+                    Command::Submit(_, ts) if fresh => {
+                        fresh = false;
+                        Ok(vec![RawNv12::resident(ts, 32, 32, vec![value; 1536])])
+                    }
+                    Command::Submit(..) => Ok(Vec::new()), // deferred in DPB
+                }))
+            })
+        }
+        let mut decoder = VideoDecoder::with_opener(DecodeBackend::Vaapi, open);
+        let stream = h264_stream();
+        let idr = |pts| h264_packet(Some(stream.clone()), pts, true, IDR_B64);
+        let inter = h264_packet(Some(stream.clone()), 1, false, P_B64);
+        let first = decoder.push_pictures(&idr(0)).expect("first");
+        assert_eq!(first[0].luma.y[0], 10);
+        let cold = decoder.timings();
+        assert!(cold.open_us > 0 && cold.submit_us > 0 && cold.output_us > 0);
+        assert_eq!(cold.reset_us, 0);
+        assert!(decoder.push_pictures(&inter).expect("queued").is_empty());
+        decoder = decoder.after_loss(Some(&stream));
+        assert!(decoder.push_pictures(&inter).expect("skip").is_empty());
+        assert_eq!(decoder.timings(), VaTimings::default());
+        decoder = decoder.after_loss(Some(&stream));
+        let second = decoder.push_pictures(&idr(2)).expect("second");
+        assert_eq!((second[0].luma.y[0], second[0].luma.pts_us), (11, 2));
+        assert!(!Arc::ptr_eq(
+            &first[0].luma.generation,
+            &second[0].luma.generation
+        ));
+        let warm = decoder.timings();
+        assert_eq!(warm.open_us, 0);
+        assert!(warm.reset_us > 0 && warm.submit_us > 0 && warm.output_us > 0);
+        assert!(decoder.hw.as_ref().expect("hw").pending.is_empty());
+        decoder = decoder.after_loss(Some(&stream));
+        let other = h264_packet(Some(h264_stream()), 3, true, IDR_B64);
+        let third = decoder.push_pictures(&other).expect("other source");
+        assert_eq!(third[0].luma.y[0], 10);
+        assert_eq!(decoder.timings().reset_us, 0);
+        assert!(decoder.timings().open_us > 0);
+        // A stream switch before the next keyframe also invalidates a parked worker.
+        decoder = decoder
+            .after_loss(other.video.as_ref())
+            .after_loss(Some(&stream));
+        assert!(decoder.warm.is_none());
+    }
+
+    // @REQ-ING-003
+    #[test]
+    fn failed_reset_discards_the_worker_before_reopening() {
+        fn open(_: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {
+            spawn_worker(|| {
+                let mut used = false;
+                Ok(Box::new(move |command| match command {
+                    Command::Reset => Err("failed flush".into()),
+                    Command::Submit(_, ts) => {
+                        assert!(!used);
+                        used = true;
+                        Ok(vec![RawNv12::resident(ts, 32, 32, vec![9; 1536])])
+                    }
+                }))
+            })
+        }
+        let mut decoder = VideoDecoder::with_opener(DecodeBackend::Vaapi, open);
+        let packet = h264_packet(Some(h264_stream()), 0, true, IDR_B64);
+        assert_eq!(decoder.push_pictures(&packet).expect("initial").len(), 1);
+        decoder = decoder.after_loss(packet.video.as_ref());
+        assert_eq!(decoder.push_pictures(&packet).expect("reopened").len(), 1);
+        assert!(decoder.timings().reset_us > 0 && decoder.timings().open_us > 0);
     }
 }

@@ -38,18 +38,17 @@ gh run list --branch main --limit 3
   records delivered work; the [M2 plan](m2-implementation-plan.md) proposes
   review boundaries, not GitHub PR numbers. Check the actual implementation.
 
-## Last verified product checkpoint · after #173
+## Last verified product checkpoint · after #174
 
 - M1 recorder and Live shipped. M2 detection/tracking is in progress. The pilot
-  runs **v0.1.2** alongside Frigate. [Alpha.10 results](https://github.com/luizbon/corvette-nvr/issues/170#issuecomment-7863859157)
-  confirmed VA-API on Haswell i965, but the approved 1080p/15 fps relay lost
-  five analysis packets **without** inference at 0.5 CPU / 192 MiB. Trial stopped;
-  do not promote the preview or enable live detection on the pilot.
+  runs **v0.1.2** alongside Frigate. [Alpha.11 results](https://github.com/luizbon/corvette-nvr/issues/170#issuecomment-7878948455)
+  showed 12 analysis drops and a 340 ms keyframe on the approved 1080p/15 fps
+  relay **without** inference at 0.5 CPU / 192 MiB. Stable playback passed but
+  one other feed went offline. Recheck availability; do not promote the preview.
 - **Active: [#170](https://github.com/luizbon/corvette-nvr/issues/170)**, related
-  #37 and #51. [#173](https://github.com/luizbon/corvette-nvr/pull/173) added
-  phase timings, VA-API and the public [1080p regression](../bins/corvette-nvr/tests/serve/live.rs).
-  Next measure [sampled surface readback](../crates/corvette-media/src/decode/vaapi.rs)
-  at unchanged limits. Verify export support and cold-start cost separately.
+  #37 and #51. [#174](https://github.com/luizbon/corvette-nvr/pull/174) moved
+  sampling ahead of deferred download. Next compare cold and warm keyframe
+  [timings](../README.md) after same-stream loss under unchanged limits.
   Do not carry references across gaps. Follow [delivery](delivery.md); require
   sustained real motion and successful inference without analysis loss before
   recommending use. Check the issue for newer release and field results.

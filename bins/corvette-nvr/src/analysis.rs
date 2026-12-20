@@ -79,7 +79,9 @@ impl Plan {
                 return;
             };
             if dropped != stats.dropped || state.changed(&packet) {
-                state = self.session();
+                let mut next = self.session();
+                next.decoder = state.decoder.after_loss(packet.video.as_ref());
+                state = next;
                 stats.dropped = dropped;
                 stats.backend = Some(state.decoder.active_backend());
                 stats.fallback = state.decoder.is_fallback();
@@ -203,6 +205,9 @@ impl Session {
         })?;
         stats.backend = Some(self.decoder.active_backend());
         stats.fallback = self.decoder.is_fallback();
+        if packet.is_keyframe {
+            stats.va = self.decoder.timings();
+        }
         if stats.frames == before {
             return Ok(Vec::new());
         }

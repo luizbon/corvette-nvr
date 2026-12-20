@@ -527,6 +527,10 @@ async fn mobilenet_runs_on_shared_rtsp_without_changing_recording() {
             "decode_us",
             "keyframe_decode_us",
             "inter_decode_us",
+            "va_open_us",
+            "va_reset_us",
+            "va_submit_us",
+            "va_output_us",
             "motion_us",
             "keyframe_frames",
             "inter_frames",
@@ -586,6 +590,8 @@ async fn hd_1080p_inter_frame_separates_decode_motion_skips_and_recording() {
                 assert_eq!(door["motion_frames"], 0);
                 assert_eq!(door["decode_errors"], 0);
                 assert_eq!(door["decode_dropped"], 0);
+                assert!(door["va_open_us"].as_u64().expect("device open") > 0);
+                assert_eq!(door["va_reset_us"], 0);
                 if cfg!(not(target_os = "linux")) {
                     assert_eq!(door["decode_backend"], "cpu");
                     assert_eq!(door["decode_fallback"], true);
@@ -640,6 +646,7 @@ async fn hd_1080p_inter_frame_separates_decode_motion_skips_and_recording() {
             "inter_frames",
             "keyframe_decode_us",
             "inter_decode_us",
+            "va_open_us", "va_reset_us", "va_submit_us", "va_output_us",
             "motion_us",
             "eco_skipped",
             "motion_frames",

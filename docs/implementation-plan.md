@@ -537,7 +537,15 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   [1080p recording](../bins/corvette-nvr/tests/serve/live.rs) (REQ-REC-001).
   See the PR for exact-head CRAP, affected mutation, deduplication,
   [CI](https://github.com/luizbon/corvette-nvr/pull/174/checks) and merge status.
-  Target v0.2.0-alpha.11 for isolated old-host qualification under #170.
+  Merged as `48e80e4`. [Alpha.11 field evidence](https://github.com/luizbon/corvette-nvr/issues/170#issuecomment-7878948455):
+  12 analysis drops before any inter-frame output; no pilot promotion.
+
+- [PR 24l / #175](https://github.com/luizbon/corvette-nvr/pull/175) tracks
+  partial #170, #37 (REQ-ING-002/003) and #51. Reuse only a flushed worker
+  after same-stream queue loss and measure keyframe phases. See [tests](../crates/corvette-media/src/decode/vaapi.rs)
+  and the PR for exact-head CRAP, affected mutation, deduplication,
+  [CI](https://github.com/luizbon/corvette-nvr/pull/175/checks) and merge status.
+  Target v0.2.0-alpha.12 for isolated old-host qualification, not promotion.
 
 ## After M2
 

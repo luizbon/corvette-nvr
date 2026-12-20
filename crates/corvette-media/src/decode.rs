@@ -1,6 +1,6 @@
 //! In-process video decoders (software CPU and optional Linux VA-API with CPU fallback).
 mod vaapi;
-pub use vaapi::VideoDecoder;
+pub use vaapi::{VaTimings, VideoDecoder};
 
 use crate::{
     EncodedPacket, MAX_PACKET_PAYLOAD_BYTES, MediaCodec, MediaError, VideoDimensions, VideoStream,
