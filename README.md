@@ -119,7 +119,12 @@ decoder loads `libva-drm.so.2` via `dlopen` (requiring `libva2`, `libva-drm2`,
 and the host driver such as `i965-va-driver` or `intel-media-va-driver` plus
 access to `/dev/dri/renderD*`). If the driver or hardware entrypoint is
 unavailable, Corvette logs a structured warning and falls back to software CPU
-decode automatically without dropping the initial keyframe.
+decode automatically without dropping the initial keyframe. On drivers that
+support DRM PRIME export, burst decoding keeps reference frames on the GPU
+and downloads pixels only for motion samples. A driver that refuses export
+uses eager VA-API readback for that session. Both modes count all decoded
+frames, not only motion samples. Check `decode_dropped` under sustained load;
+hardware decode alone does not establish that a camera is sustainable.
 
 **Optional live MobileNet (Unix, CPU).** Place the reviewed
 [`mobilenet.tflite`](crates/corvette-inference/fixtures/coral/README.md)

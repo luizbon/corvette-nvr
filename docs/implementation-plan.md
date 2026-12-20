@@ -521,14 +521,23 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   exact-head preflight, CRAP, mutation scope, deduplication, [CI](https://github.com/luizbon/corvette-nvr/pull/172/checks)
   and merge status. No runtime or requirement changes; no release or pilot change.
 
-- PR 24j (`m2/vaapi-decode-and-telemetry`) tracks #170, #37 (`REQ-ING-003`)
+- [PR 24j / #173](https://github.com/luizbon/corvette-nvr/pull/173) tracks #170, #37 (`REQ-ING-003`)
   and #51 (`REQ-DET-001`): opt-in `hwaccel: vaapi` via `kodecs-vaapi` with
   automatic CPU fallback, separated `keyframe_decode_us`, `inter_decode_us`,
   `motion_us`, `keyframe_frames`, `inter_frames`, `decode_backend` and
   `decode_fallback` telemetry, and a public 1080p/15 fps inter-frame
   regression in [live tests](../bins/corvette-nvr/tests/serve/live.rs) and
-  [analysis](../bins/corvette-nvr/src/analysis.rs). Target `v0.2.0-alpha.10`
-  for isolated old-host VA-API qualification on the approved 1080p relay.
+  [analysis](../bins/corvette-nvr/src/analysis.rs). Merged as `85844af`.
+  [Alpha.10](https://github.com/luizbon/corvette-nvr/issues/170#issuecomment-7863859157)
+  verified VA-API but lost five analysis packets before inference.
+
+- [PR 24k / #174](https://github.com/luizbon/corvette-nvr/pull/174) tracks
+  partial #170, #37 and #51. [Sample after reordering, before VA-API download](../crates/corvette-media/src/decode/vaapi.rs)
+  (REQ-ING-002/003), retaining decoded frame counts and independent
+  [1080p recording](../bins/corvette-nvr/tests/serve/live.rs) (REQ-REC-001).
+  See the PR for exact-head CRAP, affected mutation, deduplication,
+  [CI](https://github.com/luizbon/corvette-nvr/pull/174/checks) and merge status.
+  Target v0.2.0-alpha.11 for isolated old-host qualification under #170.
 
 ## After M2
 

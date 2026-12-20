@@ -191,10 +191,19 @@ impl Session {
         stats: &mut DecodeStats,
     ) -> Result<Vec<Crop>, corvette_media::MediaError> {
         let start = Instant::now();
-        let pictures = self.decoder.push_pictures(packet)?;
+        let before = stats.frames;
+        let pictures = self.decoder.push_sampled(packet, |pts, key| {
+            stats.frames += 1;
+            if key {
+                stats.keyframe_frames += 1;
+            } else {
+                stats.inter_frames += 1;
+            }
+            self.feedback.schedule.sample(pts)
+        })?;
         stats.backend = Some(self.decoder.active_backend());
         stats.fallback = self.decoder.is_fallback();
-        if pictures.is_empty() {
+        if stats.frames == before {
             return Ok(Vec::new());
         }
         let decode_us = elapsed(start);
@@ -206,12 +215,6 @@ impl Session {
         }
         let mut crops = Vec::new();
         for picture in pictures {
-            stats.frames += 1;
-            if picture.is_keyframe {
-                stats.keyframe_frames += 1;
-            } else {
-                stats.inter_frames += 1;
-            }
             if let Some(area) = self.observe(picture.luma, policy, stats)
                 && let Some(frame) = &self.previous
             {
@@ -231,9 +234,6 @@ impl Session {
         policy: Motion,
         stats: &mut DecodeStats,
     ) -> Option<corvette_tracking::Rect> {
-        if !self.feedback.schedule.sample(frame.pts_us) {
-            return None;
-        }
         stats.samples += 1;
         if let Some(controls) = &mut self.controls {
             controls.apply(&mut self.detector);
@@ -410,7 +410,9 @@ mod tests {
                 height: 4,
                 y,
             };
-            session.observe(frame, Motion::default(), &mut stats);
+            if session.feedback.schedule.sample(pts_us) {
+                session.observe(frame, Motion::default(), &mut stats);
+            }
         };
         observe(Arc::new(()), 0, 0);
         observe(source.clone(), 200_000, 150);

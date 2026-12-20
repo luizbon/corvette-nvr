@@ -609,6 +609,7 @@ async fn hd_1080p_inter_frame_separates_decode_motion_skips_and_recording() {
             assert!(tokio::time::Instant::now() < deadline, "1080p burst: {door}");
             if door["inter_frames"].as_u64().expect("inter") >= 2 {
                 assert_eq!(door["keyframe_frames"], 2);
+                assert_eq!(door["motion_samples"], 2);
                 assert_eq!(door["decoded_frames"], 4);
                 assert_eq!(door["eco_skipped"], 2);
                 assert!(door["keyframe_decode_us"].as_u64().expect("kf_us") > 0);

@@ -12,7 +12,7 @@ pub(super) struct RawNv12 {
     pub(super) timestamp: u64,
     pub(super) width: u32,
     pub(super) height: u32,
-    pub(super) data: Vec<u8>,
+    download: Box<dyn FnOnce() -> Result<Vec<u8>, String> + Send>,
 }
 
 pub(super) trait HardwareCodec: Send {
@@ -69,28 +69,52 @@ impl VideoDecoder {
 
     /// Decodes `packet`, returning zero or more pictures in presentation order.
     pub fn push_pictures(&mut self, packet: &EncodedPacket) -> Result<Vec<Picture>, MediaError> {
+        self.push_sampled(packet, |_, _| true)
+    }
+
+    /// Decode all references. Select output by original PTS and keyframe flag in
+    /// presentation order, before downloading exportable hardware surfaces.
+    pub fn push_sampled(
+        &mut self,
+        packet: &EncodedPacket,
+        mut select: impl FnMut(i64, bool) -> bool,
+    ) -> Result<Vec<Picture>, MediaError> {
         match self.active {
-            DecodeBackend::Cpu => Ok(self.cpu.push_picture(packet)?.into_iter().collect()),
-            DecodeBackend::Vaapi => self.push_hw(packet),
+            DecodeBackend::Cpu => self.push_cpu(packet, &mut select),
+            DecodeBackend::Vaapi => self.push_hw(packet, &mut select),
         }
     }
 
-    fn push_hw(&mut self, packet: &EncodedPacket) -> Result<Vec<Picture>, MediaError> {
+    fn push_cpu(
+        &mut self,
+        packet: &EncodedPacket,
+        select: &mut dyn FnMut(i64, bool) -> bool,
+    ) -> Result<Vec<Picture>, MediaError> {
+        Ok(self
+            .cpu
+            .push_picture(packet)?
+            .filter(|p| select(p.luma.pts_us, p.is_keyframe))
+            .into_iter()
+            .collect())
+    }
+
+    fn push_hw(
+        &mut self,
+        packet: &EncodedPacket,
+        select: &mut dyn FnMut(i64, bool) -> bool,
+    ) -> Result<Vec<Picture>, MediaError> {
         let video = packet.video.as_ref().ok_or_else(invalid)?;
         let (expected_dims, _) = validate_stream_bounds(video).ok_or_else(invalid)?;
         let previous = self.hw.take();
-        let is_new = previous
-            .as_ref()
-            .is_none_or(|s| !Arc::ptr_eq(&s.video, video));
         let mut session = match previous.filter(|s| Arc::ptr_eq(&s.video, video)) {
             Some(s) => s,
             None if packet.is_keyframe => match self.open_hw_session(video) {
                 Ok(session) => session,
-                Err(reason) => return self.fallback_to_cpu(packet, &reason),
+                Err(reason) => return self.fallback_to_cpu(packet, &reason, select),
             },
             None => return Ok(Vec::new()),
         };
-        let au = build_annex_b_access_unit(video, &packet.payload, is_new || packet.is_keyframe)
+        let au = build_annex_b_access_unit(video, &packet.payload, packet.is_keyframe)
             .ok_or_else(invalid)?;
         if session.pending.len() >= 32 {
             return Err(invalid());
@@ -112,7 +136,7 @@ impl VideoDecoder {
                 return Err(invalid());
             }
         };
-        let pictures = finish_hw_frames(&mut session, packet, expected_dims, raw_frames)?;
+        let pictures = finish_hw_frames(&mut session, packet, expected_dims, raw_frames, select)?;
         self.hw = Some(session);
         Ok(pictures)
     }
@@ -132,6 +156,7 @@ impl VideoDecoder {
         &mut self,
         packet: &EncodedPacket,
         reason: &str,
+        select: &mut dyn FnMut(i64, bool) -> bool,
     ) -> Result<Vec<Picture>, MediaError> {
         tracing::warn!(
             camera = %packet.camera_id,
@@ -141,7 +166,7 @@ impl VideoDecoder {
         );
         self.active = DecodeBackend::Cpu;
         self.fallback = true;
-        Ok(self.cpu.push_picture(packet)?.into_iter().collect())
+        self.push_cpu(packet, select)
     }
 }
 
@@ -150,6 +175,7 @@ fn finish_hw_frames(
     packet: &EncodedPacket,
     expected_dims: VideoDimensions,
     raw_frames: Vec<RawNv12>,
+    select: &mut dyn FnMut(i64, bool) -> bool,
 ) -> Result<Vec<Picture>, MediaError> {
     let mut out = Vec::with_capacity(raw_frames.len());
     for raw in raw_frames {
@@ -163,11 +189,18 @@ fn finish_hw_frames(
         if dims != expected_dims {
             return Err(invalid());
         }
+        if !select(pts_us, is_keyframe) {
+            continue;
+        }
+        let data = (raw.download)().map_err(|reason| {
+            tracing::warn!(%reason, "VA-API surface download failed");
+            invalid()
+        })?;
         let Planes {
             dimensions,
             y,
             chroma,
-        } = nv12_to_planes(dims, raw.data).ok_or_else(invalid)?;
+        } = nv12_to_planes(dims, data).ok_or_else(invalid)?;
         let luma = Luma {
             camera_id: packet.camera_id.clone(),
             generation: session.generation.clone(),
@@ -281,16 +314,41 @@ fn run_worker(
     }
 }
 
+// None means the driver refused export after submission, not an empty batch.
+// Drain the ready queue once without replaying the AU or flushing the DPB.
+#[cfg(any(target_os = "linux", test))]
+fn readback<D>(
+    decoder: &mut D,
+    export: &mut bool,
+    au: &[u8],
+    try_export: impl FnOnce(&mut D) -> Result<Option<Vec<RawNv12>>, String>,
+    eager: impl FnOnce(&mut D, &[u8]) -> Reply,
+) -> Reply {
+    if *export {
+        if let Some(frames) = try_export(decoder)? {
+            return Ok(frames);
+        }
+        tracing::warn!("VA-API surface export unavailable; using eager readback");
+        *export = false;
+        return eager(decoder, &[]);
+    }
+    eager(decoder, au)
+}
+
+fn avc_codec(codec: MediaCodec) -> Result<bool, String> {
+    match codec {
+        MediaCodec::H264 => Ok(true),
+        MediaCodec::H265 => Ok(false),
+        other => Err(format!("unsupported VA-API codec {other:?}")),
+    }
+}
+
 fn open_vaapi(codec: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {
-    let is_h264 = match codec {
-        MediaCodec::H264 => true,
-        MediaCodec::H265 => false,
-        other => return Err(format!("unsupported VA-API codec {other:?}")),
-    };
+    let is_h264 = avc_codec(codec)?;
     #[cfg(target_os = "linux")]
     {
         use kodecs_vaapi::Codec;
-        use kodecs_vaapi::decode::{Config, Decoder};
+        use kodecs_vaapi::decode::{Config, DecodeExportedError, Decoder, ExportError};
         let va_codec = [Codec::H265, Codec::H264][usize::from(is_h264)];
         spawn_worker(move || {
             let mut decoder = Decoder::new(Config {
@@ -298,17 +356,49 @@ fn open_vaapi(codec: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {
                 device: None,
             })
             .map_err(|err| format!("{err:#}"))?;
+            let mut export = true;
             Ok(Box::new(move |au: &[u8], ts: u64| {
-                let frames = decoder.decode(au, ts).map_err(|err| format!("{err:#}"))?;
-                Ok(frames
-                    .into_iter()
-                    .map(|f| RawNv12 {
-                        timestamp: f.timestamp,
-                        width: f.width,
-                        height: f.height,
-                        data: f.data,
-                    })
-                    .collect())
+                readback(
+                    &mut decoder,
+                    &mut export,
+                    au,
+                    |d| match d.decode_exported(au, ts) {
+                        Ok(frames) => Ok(Some(
+                            frames
+                                .into_iter()
+                                .map(|f| RawNv12 {
+                                    timestamp: f.timestamp,
+                                    width: f.width,
+                                    height: f.height,
+                                    download: Box::new(move || {
+                                        f.download()
+                                            .map(|frame| frame.data)
+                                            .map_err(|e| format!("{e:#}"))
+                                    }),
+                                })
+                                .collect(),
+                        )),
+                        Err(DecodeExportedError::Export(
+                            ExportError::ExportPrime(_) | ExportError::UnexpectedFourcc(_),
+                        )) => Ok(None),
+                        Err(err) => Err(format!("{err:#}")),
+                    },
+                    |d, input| {
+                        d.decode(input, ts)
+                            .map(|frames| {
+                                frames
+                                    .into_iter()
+                                    .map(|f| RawNv12 {
+                                        timestamp: f.timestamp,
+                                        width: f.width,
+                                        height: f.height,
+                                        download: Box::new(move || Ok(f.data)),
+                                    })
+                                    .collect()
+                            })
+                            .map_err(|err| format!("{err:#}"))
+                    },
+                )
             }))
         })
     }
@@ -502,6 +592,131 @@ mod tests {
 
     // @REQ-ING-003
     #[test]
+    fn selects_supported_vaapi_codecs() {
+        assert_eq!(avc_codec(MediaCodec::H264), Ok(true));
+        assert_eq!(avc_codec(MediaCodec::H265), Ok(false));
+        assert!(open_vaapi(MediaCodec::Aac).is_err());
+    }
+
+    // @REQ-ING-003
+    #[test]
+    fn refused_export_drains_once_without_resubmitting_the_access_unit() {
+        let mut export = true;
+        let mut attempts = Vec::new();
+        let eager = |inputs: &mut Vec<Vec<u8>>, input: &[u8]| {
+            inputs.push(input.to_vec());
+            Ok(Vec::new())
+        };
+        readback(&mut attempts, &mut export, &[1], |_| Ok(None), eager).expect("drain");
+        readback(
+            &mut attempts,
+            &mut export,
+            &[2],
+            |_| panic!("retried export"),
+            eager,
+        )
+        .expect("eager");
+        assert_eq!(attempts, [vec![], vec![2]]);
+        let mut export = true;
+        assert!(
+            readback(
+                &mut attempts,
+                &mut export,
+                &[3],
+                |_| Err("sync".into()),
+                eager
+            )
+            .is_err()
+        );
+        assert!(
+            readback(
+                &mut attempts,
+                &mut export,
+                &[4],
+                |_| Ok(Some(Vec::new())),
+                eager
+            )
+            .is_ok()
+        );
+        assert!(export);
+        assert_eq!(attempts.len(), 2);
+    }
+
+    // @REQ-ING-003 @REQ-SEC-009
+    #[test]
+    fn failed_surface_download_discarded_with_the_reference_chain() {
+        fn open(_: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {
+            Ok(Box::new(MockCodec {
+                log: Arc::default(),
+                script: VecDeque::from([Ok(vec![RawNv12 {
+                    timestamp: 0,
+                    width: 32,
+                    height: 32,
+                    download: Box::new(|| Err("map failed".into())),
+                }])]),
+            }))
+        }
+        let stream = h264_stream();
+        let mut decoder = VideoDecoder::with_opener(DecodeBackend::Vaapi, open);
+        assert!(
+            decoder
+                .push_pictures(&h264_packet(Some(stream.clone()), 0, true, IDR_B64))
+                .is_err()
+        );
+        assert!(
+            decoder
+                .push_pictures(&h264_packet(Some(stream), 1, false, P_B64))
+                .expect("wait")
+                .is_empty()
+        );
+    }
+
+    // @REQ-ING-002 @REQ-ING-003
+    #[test]
+    fn sampling_reads_only_selected_surfaces_in_presentation_order() {
+        fn open(_: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {
+            let surface = |timestamp| RawNv12 {
+                timestamp,
+                width: 32,
+                height: 32,
+                download: Box::new(move || match timestamp {
+                    1 => Ok(vec![42; 1536]),
+                    _ => panic!("unsampled surface was read"),
+                }),
+            };
+            Ok(Box::new(MockCodec {
+                log: Arc::default(),
+                script: VecDeque::from([
+                    Ok(vec![]),
+                    Ok(vec![]),
+                    Ok(vec![surface(0), surface(2), surface(1)]),
+                ]),
+            }))
+        }
+        let stream = h264_stream();
+        let mut decoder = VideoDecoder::with_opener(DecodeBackend::Vaapi, open);
+        let mut seen = Vec::new();
+        let mut pictures = Vec::new();
+        for (pts, key, payload) in [(0, true, IDR_B64), (200, false, P_B64), (100, false, P_B64)] {
+            let packet = h264_packet(Some(stream.clone()), pts, key, payload);
+            pictures.extend(
+                decoder
+                    .push_sampled(&packet, |pts, key| {
+                        seen.push((pts, key));
+                        pts == 200
+                    })
+                    .expect("decode"),
+            );
+        }
+        assert_eq!(seen, [(0, true), (100, false), (200, false)]);
+        assert_eq!(pictures.len(), 1);
+        assert_eq!(pictures[0].luma.y, vec![42; 1024]);
+        assert_eq!(pictures[0].luma.pts_us, 200);
+        assert!(decoder.hw.as_ref().expect("session").pending.is_empty());
+    }
+
+    // @REQ-ING-003
+    #[test]
     fn hardware_decoder_exports_y_and_chroma_and_handles_reordered_timestamps() {
         static LOG: Mutex<Option<CallLog>> = Mutex::new(None);
         let log: CallLog = Arc::new(Mutex::new(Vec::new()));
@@ -513,19 +728,19 @@ mod tests {
                 timestamp: 0,
                 width: 32,
                 height: 32,
-                data: vec![20; 32 * 32 + 32 * 16],
+                download: Box::new(|| Ok(vec![20; 32 * 32 + 32 * 16])),
             };
             let frame1 = RawNv12 {
                 timestamp: 1,
                 width: 32,
                 height: 32,
-                data: vec![30; 32 * 32 + 32 * 16],
+                download: Box::new(|| Ok(vec![30; 32 * 32 + 32 * 16])),
             };
             let frame2 = RawNv12 {
                 timestamp: 2,
                 width: 32,
                 height: 32,
-                data: vec![40; 32 * 32 + 32 * 16],
+                download: Box::new(|| Ok(vec![40; 32 * 32 + 32 * 16])),
             };
             Ok(Box::new(MockCodec {
                 log,
@@ -631,7 +846,7 @@ mod tests {
                         timestamp: 0,
                         width: 64,
                         height: 32,
-                        data: vec![0; 64 * 32 + 64 * 16],
+                        download: Box::new(|| Ok(vec![0; 64 * 32 + 64 * 16])),
                     }]),
                     Err("device hung".to_owned()),
                 ]),
@@ -718,7 +933,7 @@ mod tests {
                     timestamp: ts,
                     width: 2,
                     height: 2,
-                    data: vec![1; 6],
+                    download: Box::new(|| Ok(vec![1; 6])),
                 }])
             }))
         })
