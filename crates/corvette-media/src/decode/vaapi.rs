@@ -15,6 +15,28 @@ pub(super) struct RawNv12 {
     download: Box<dyn FnOnce() -> Result<Vec<u8>, String> + Send>,
 }
 
+#[cfg(any(target_os = "linux", test))]
+impl RawNv12 {
+    fn deferred<T: Send + 'static>(
+        timestamp: u64,
+        width: u32,
+        height: u32,
+        source: T,
+        read: fn(T) -> Result<Vec<u8>, String>,
+    ) -> Self {
+        Self {
+            timestamp,
+            width,
+            height,
+            download: Box::new(move || read(source)),
+        }
+    }
+
+    fn resident(timestamp: u64, width: u32, height: u32, data: Vec<u8>) -> Self {
+        Self::deferred(timestamp, width, height, data, Ok)
+    }
+}
+
 pub(super) trait HardwareCodec: Send {
     fn decode(&mut self, access_unit: &[u8], timestamp: u64) -> Result<Vec<RawNv12>, String>;
 }
@@ -349,6 +371,17 @@ fn open_vaapi(codec: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {
     {
         use kodecs_vaapi::Codec;
         use kodecs_vaapi::decode::{Config, DecodeExportedError, Decoder, ExportError};
+        let deferred = |f: kodecs_vaapi::decode::ExportedFrame| {
+            RawNv12::deferred(f.timestamp, f.width, f.height, f, |surface| {
+                surface
+                    .download()
+                    .map(|frame| frame.data)
+                    .map_err(|e| format!("{e:#}"))
+            })
+        };
+        let resident = |f: kodecs_vaapi::decode::Frame| {
+            RawNv12::resident(f.timestamp, f.width, f.height, f.data)
+        };
         let va_codec = [Codec::H265, Codec::H264][usize::from(is_h264)];
         spawn_worker(move || {
             let mut decoder = Decoder::new(Config {
@@ -363,21 +396,7 @@ fn open_vaapi(codec: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {
                     &mut export,
                     au,
                     |d| match d.decode_exported(au, ts) {
-                        Ok(frames) => Ok(Some(
-                            frames
-                                .into_iter()
-                                .map(|f| RawNv12 {
-                                    timestamp: f.timestamp,
-                                    width: f.width,
-                                    height: f.height,
-                                    download: Box::new(move || {
-                                        f.download()
-                                            .map(|frame| frame.data)
-                                            .map_err(|e| format!("{e:#}"))
-                                    }),
-                                })
-                                .collect(),
-                        )),
+                        Ok(frames) => Ok(Some(frames.into_iter().map(deferred).collect())),
                         Err(DecodeExportedError::Export(
                             ExportError::ExportPrime(_) | ExportError::UnexpectedFourcc(_),
                         )) => Ok(None),
@@ -385,17 +404,7 @@ fn open_vaapi(codec: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {
                     },
                     |d, input| {
                         d.decode(input, ts)
-                            .map(|frames| {
-                                frames
-                                    .into_iter()
-                                    .map(|f| RawNv12 {
-                                        timestamp: f.timestamp,
-                                        width: f.width,
-                                        height: f.height,
-                                        download: Box::new(move || Ok(f.data)),
-                                    })
-                                    .collect()
-                            })
+                            .map(|frames| frames.into_iter().map(resident).collect())
                             .map_err(|err| format!("{err:#}"))
                     },
                 )
@@ -675,14 +684,11 @@ mod tests {
     #[test]
     fn sampling_reads_only_selected_surfaces_in_presentation_order() {
         fn open(_: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {
-            let surface = |timestamp| RawNv12 {
-                timestamp,
-                width: 32,
-                height: 32,
-                download: Box::new(move || match timestamp {
+            let surface = |timestamp| {
+                RawNv12::deferred(timestamp, 32, 32, timestamp, |id| match id {
                     1 => Ok(vec![42; 1536]),
                     _ => panic!("unsampled surface was read"),
-                }),
+                })
             };
             Ok(Box::new(MockCodec {
                 log: Arc::default(),
@@ -724,24 +730,9 @@ mod tests {
 
         fn open_ok(_codec: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {
             let log = LOG.lock().expect("log").clone().expect("initialized");
-            let frame0 = RawNv12 {
-                timestamp: 0,
-                width: 32,
-                height: 32,
-                download: Box::new(|| Ok(vec![20; 32 * 32 + 32 * 16])),
-            };
-            let frame1 = RawNv12 {
-                timestamp: 1,
-                width: 32,
-                height: 32,
-                download: Box::new(|| Ok(vec![30; 32 * 32 + 32 * 16])),
-            };
-            let frame2 = RawNv12 {
-                timestamp: 2,
-                width: 32,
-                height: 32,
-                download: Box::new(|| Ok(vec![40; 32 * 32 + 32 * 16])),
-            };
+            let frame0 = RawNv12::resident(0, 32, 32, vec![20; 32 * 32 + 32 * 16]);
+            let frame1 = RawNv12::resident(1, 32, 32, vec![30; 32 * 32 + 32 * 16]);
+            let frame2 = RawNv12::resident(2, 32, 32, vec![40; 32 * 32 + 32 * 16]);
             Ok(Box::new(MockCodec {
                 log,
                 script: VecDeque::from([Ok(vec![]), Ok(vec![frame0, frame1]), Ok(vec![frame2])]),
@@ -842,12 +833,12 @@ mod tests {
             Ok(Box::new(MockCodec {
                 log,
                 script: VecDeque::from([
-                    Ok(vec![RawNv12 {
-                        timestamp: 0,
-                        width: 64,
-                        height: 32,
-                        download: Box::new(|| Ok(vec![0; 64 * 32 + 64 * 16])),
-                    }]),
+                    Ok(vec![RawNv12::resident(
+                        0,
+                        64,
+                        32,
+                        vec![0; 64 * 32 + 64 * 16],
+                    )]),
                     Err("device hung".to_owned()),
                 ]),
             }))
@@ -929,12 +920,7 @@ mod tests {
                 if au.is_empty() {
                     return Err("empty au".to_owned());
                 }
-                Ok(vec![RawNv12 {
-                    timestamp: ts,
-                    width: 2,
-                    height: 2,
-                    download: Box::new(|| Ok(vec![1; 6])),
-                }])
+                Ok(vec![RawNv12::resident(ts, 2, 2, vec![1; 6])])
             }))
         })
         .expect("worker handle");
