@@ -179,6 +179,15 @@ region planning.
   frames. `va_reuses` counts successful reference flushes. `decode_last_failure`
   reports the last worker setup failure (`none`, `vaapi_open` or `vaapi_reset`),
   not a driver diagnosis. These survive queue loss and reset on a new admission.
+- `decode_codec` is the input codec of the last successful keyframe submission
+  (`h264`, `h265` or `null` before success). `va_last_open_failure` is independent:
+  `null` until a failed open, then `{ "codec": "h265", "stage": "no_decode_entrypoint" }`
+  for example, even if software also fails. A later success does not erase it.
+  `no_decode_entrypoint` means the driver probe found no usable decode entrypoint
+  for that codec, **not** proof of unsupported silicon or a bad frame. Other stages:
+  `platform`, `no_render_node`, `device_access`, `library`, `display`, `profile_query`
+  and `unknown` (including ambiguous or unrecognised errors). These diagnostic
+  labels never select a backend. Both fields clear with the admission.
 
 All timings are wall-clock microseconds, not CPU time. Compare the first
 and subsequent `inference_us` readings on an isolated input to distinguish cold

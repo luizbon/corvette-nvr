@@ -28,10 +28,75 @@ pub enum VaFailure {
     VaapiReset,
 }
 
+/// Safe to retain across decoder resets; never store device paths or driver text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct VaOpenFailure {
+    pub codec: MediaCodec,
+    pub stage: VaOpenStage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VaOpenStage {
+    Platform,
+    NoRenderNode,
+    DeviceAccess,
+    Library,
+    Display,
+    ProfileQuery,
+    NoDecodeEntrypoint,
+    Unknown,
+}
+
+impl VaOpenStage {
+    // kodecs-vaapi 0.5.1 flattens render-node errors into one anyhow message.
+    // Recognise only its single-node form. Never re-probe or change fallback
+    // policy based on diagnostic text; mixed nodes and new formats are unknown.
+    fn classify(codec: MediaCodec, reason: &str) -> Self {
+        if reason == UNSUPPORTED_PLATFORM {
+            return Self::Platform;
+        }
+        let prefix = format!("find a render node that decodes {codec:?}: ");
+        let Some(detail) = reason.strip_prefix(&prefix) else {
+            return Self::Unknown;
+        };
+        if detail == "no DRM render node under /dev/dri/renderD*" {
+            return Self::NoRenderNode;
+        }
+        let Some((node, error)) = detail
+            .strip_prefix("no DRM render node qualifies (/dev/dri/renderD")
+            .and_then(|s| s.strip_suffix(')'))
+            .and_then(|s| s.split_once(": "))
+        else {
+            return Self::Unknown;
+        };
+        if node.parse::<u8>().is_err() || error.contains("; ") {
+            return Self::Unknown;
+        }
+        Self::node_error(codec, error)
+    }
+
+    fn node_error(codec: MediaCodec, error: &str) -> Self {
+        if error == format!("driver exposes no {codec:?} decode entrypoint") {
+            return Self::NoDecodeEntrypoint;
+        }
+        match error.split_once(": ").map_or(error, |(stage, _)| stage) {
+            "query VA profiles" => Self::ProfileQuery,
+            "cannot open DRM device" => Self::DeviceAccess,
+            "libva could not be loaded" => Self::Library,
+            "call to vaInitialize failed" | "vaGetDisplayDRM returned NULL" => Self::Display,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+const UNSUPPORTED_PLATFORM: &str = "VA-API hardware decode is only supported on Linux";
+
 /// Owned by one analysis admission, not by an individual decoder worker.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DecodeEvidence {
     // Last successful keyframe submission (including delayed output).
+    pub codec: Option<MediaCodec>,
     pub backend: Option<DecodeBackend>,
     pub fallback: bool,
     pub keyframe_decode_us: u64,
@@ -40,6 +105,7 @@ pub struct DecodeEvidence {
     pub fallbacks: u64,
     pub reuses: u64,
     pub last_failure: VaFailure,
+    pub last_open_failure: Option<VaOpenFailure>,
 }
 
 fn timed<T>(us: &mut u64, work: impl FnOnce() -> T) -> T {
@@ -203,6 +269,7 @@ impl VideoDecoder {
             DecodeBackend::Vaapi => self.push_hw(packet, &mut select, evidence),
         })?;
         if packet.is_keyframe {
+            evidence.codec = packet.video.as_ref().map(|v| v.descriptor.codec);
             evidence.backend = Some(self.active);
             evidence.fallback = self.fallback;
             evidence.keyframe_decode_us = duration;
@@ -240,7 +307,13 @@ impl VideoDecoder {
                 Err(reason) => {
                     evidence.last_failure = VaFailure::VaapiOpen;
                     evidence.fallbacks += 1;
-                    return self.fallback_to_cpu(packet, &reason, select);
+                    let codec = video.descriptor.codec;
+                    let failure = VaOpenFailure {
+                        codec,
+                        stage: VaOpenStage::classify(codec, &reason),
+                    };
+                    evidence.last_open_failure = Some(failure);
+                    return self.fallback_to_cpu(packet, failure, select);
                 }
             },
             None => return Ok(Vec::new()),
@@ -316,13 +389,12 @@ impl VideoDecoder {
     fn fallback_to_cpu(
         &mut self,
         packet: &EncodedPacket,
-        reason: &str,
+        failure: VaOpenFailure,
         select: &mut dyn FnMut(i64, bool) -> bool,
     ) -> Result<Vec<Picture>, MediaError> {
         tracing::warn!(
-            camera = %packet.camera_id,
-            codec = ?packet.video.as_ref().map(|v| v.descriptor.codec),
-            %reason,
+            codec = ?failure.codec,
+            stage = ?failure.stage,
             "hardware decode unavailable; falling back to software CPU decode"
         );
         self.active = DecodeBackend::Cpu;
@@ -578,7 +650,7 @@ fn open_vaapi(codec: MediaCodec) -> Result<Box<dyn HardwareCodec>, String> {
     #[cfg(not(target_os = "linux"))]
     {
         let _ = is_h264;
-        Err("VA-API hardware decode is only supported on Linux".to_owned())
+        Err(UNSUPPORTED_PLATFORM.to_owned())
     }
 }
 
@@ -934,6 +1006,8 @@ mod tests {
         assert!(evidence.keyframe_decode_us > 0);
         assert_eq!(evidence.va, decoder.timings());
         assert!(evidence.va.open_us > 0 && evidence.va.submit_us > 0);
+        assert_eq!(evidence.codec, Some(MediaCodec::H264));
+        assert_eq!(evidence.last_open_failure, None);
         let submitted = evidence;
         let inter = h264_packet(Some(stream.clone()), 200_000, false, P_B64);
         let (pics, _) = decoder
@@ -1008,6 +1082,83 @@ mod tests {
 
     // @REQ-ING-003
     #[test]
+    fn open_diagnostics_accept_only_known_unambiguous_driver_stages() {
+        use VaOpenStage::*;
+        let prefix = "find a render node that decodes H264: ";
+        let cause = |detail: &str| {
+            format!("{prefix}no DRM render node qualifies (/dev/dri/renderD128: {detail})")
+        };
+        let stage = |detail: &str| VaOpenStage::classify(MediaCodec::H264, &cause(detail));
+        assert_eq!(
+            stage("driver exposes no H264 decode entrypoint"),
+            NoDecodeEntrypoint
+        );
+        assert_eq!(stage("query VA profiles: failed"), ProfileQuery);
+        assert_eq!(stage("call to vaInitialize failed: driver"), Display);
+        assert_eq!(stage("vaGetDisplayDRM returned NULL"), Display);
+        assert_eq!(stage("cannot open DRM device: denied"), DeviceAccess);
+        assert_eq!(stage("libva could not be loaded: missing"), Library);
+        assert_eq!(stage("driver exposes no H265 decode entrypoint"), Unknown);
+        assert_eq!(
+            stage("driver exposes no H264 decode entrypoint; /dev/dri/renderD129: denied"),
+            Unknown
+        );
+        assert_eq!(
+            stage(
+                "cannot open DRM device: denied; /dev/dri/renderD129: driver exposes no H264 decode entrypoint"
+            ),
+            Unknown
+        );
+        assert_eq!(stage("unknown failure"), Unknown);
+        assert_eq!(
+            VaOpenStage::classify(MediaCodec::H264, UNSUPPORTED_PLATFORM),
+            Platform
+        );
+        let invalid = cause("query VA profiles: failed").replace("renderD128", "renderDinvalid");
+        assert_eq!(VaOpenStage::classify(MediaCodec::H264, &invalid), Unknown);
+        assert_eq!(VaOpenStage::classify(MediaCodec::H264, prefix), Unknown);
+        let missing = format!("{prefix}no DRM render node under /dev/dri/renderD*");
+        assert_eq!(
+            VaOpenStage::classify(MediaCodec::H264, &missing),
+            NoRenderNode
+        );
+        assert_eq!(VaOpenStage::classify(MediaCodec::H265, &missing), Unknown);
+    }
+
+    // @REQ-ING-003
+    #[test]
+    fn failed_hevc_open_does_not_relabel_a_previous_avc_keyframe() {
+        let mut evidence = DecodeEvidence::default();
+        let packet = h264_packet(Some(h264_stream()), 0, true, IDR_B64);
+        VideoDecoder::new(DecodeBackend::Cpu)
+            .push_observed(&packet, |_, _| true, &mut evidence)
+            .expect("cpu");
+        assert_eq!(evidence.codec, Some(MediaCodec::H264));
+        assert_eq!(evidence.last_open_failure, None);
+        let mut broken = packet;
+        let stream = Arc::make_mut(broken.video.as_mut().expect("stream"));
+        stream.descriptor.codec = MediaCodec::H265;
+        broken.codec = MediaCodec::H265;
+        let mut decoder = VideoDecoder::with_opener(DecodeBackend::Vaapi, |_| {
+            Err("find a render node that decodes H265: no DRM render node qualifies (/dev/dri/renderD129: driver exposes no H265 decode entrypoint)".into())
+        });
+        assert!(
+            decoder
+                .push_observed(&broken, |_, _| true, &mut evidence)
+                .is_err()
+        );
+        assert_eq!(evidence.codec, Some(MediaCodec::H264));
+        assert_eq!(
+            evidence.last_open_failure,
+            Some(VaOpenFailure {
+                codec: MediaCodec::H265,
+                stage: VaOpenStage::NoDecodeEntrypoint
+            })
+        );
+    }
+
+    // @REQ-ING-003
+    #[test]
     fn failed_open_then_loss_and_skipped_inter_keep_the_cpu_snapshot() {
         let stream = h264_stream();
         let mut decoder =
@@ -1026,6 +1177,14 @@ mod tests {
         assert_eq!(evidence.last_failure, VaFailure::VaapiOpen);
         assert!(evidence.va.open_us > 0);
         assert_eq!(evidence.va.submit_us, 0);
+        assert_eq!(evidence.codec, Some(MediaCodec::H264));
+        assert_eq!(
+            evidence.last_open_failure,
+            Some(VaOpenFailure {
+                codec: MediaCodec::H264,
+                stage: VaOpenStage::Unknown
+            })
+        );
         let cpu = evidence;
         decoder = decoder.after_loss(Some(&stream));
         assert_eq!(decoder.active_backend(), DecodeBackend::Vaapi);

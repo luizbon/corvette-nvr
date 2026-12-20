@@ -93,6 +93,8 @@ impl Camera {
             "decode_pending": decode.pending,
             "decode_fallbacks": evidence.fallbacks,
             "decode_last_failure": evidence.last_failure,
+            "decode_codec": evidence.codec,
+            "va_last_open_failure": evidence.last_open_failure,
             "va_reuses": evidence.reuses,
             "decode_backend": evidence.backend.map_or("none", corvette_domain::DecodeBackend::as_str),
             "decode_fallback": evidence.fallback,
@@ -375,7 +377,8 @@ impl Catalog {
 async fn hold_erases_decoder_history_before_re_admission() {
     use crate::privacy::External;
     use corvette_domain::DecodeBackend;
-    use corvette_media::decode::VaFailure;
+    use corvette_media::MediaCodec;
+    use corvette_media::decode::{VaFailure, VaOpenFailure, VaOpenStage};
     let root = tempfile::tempdir().expect("root");
     let id = CameraId::new("door").expect("camera");
     let config = corvette_config::CorvetteConfig::from_yaml_str(
@@ -396,6 +399,11 @@ async fn hold_erases_decoder_history_before_re_admission() {
             s.evidence.backend = Some(DecodeBackend::Cpu);
             s.evidence.fallback = true;
             s.evidence.last_failure = VaFailure::VaapiOpen;
+            s.evidence.codec = Some(MediaCodec::H264);
+            s.evidence.last_open_failure = Some(VaOpenFailure {
+                codec: MediaCodec::H265,
+                stage: VaOpenStage::NoDecodeEntrypoint,
+            });
             s.evidence.fallbacks = 3;
             s.evidence.reuses = 2;
         });
@@ -405,6 +413,11 @@ async fn hold_erases_decoder_history_before_re_admission() {
         assert_eq!(visible["decode_fallbacks"], 3);
         assert_eq!(visible["va_reuses"], 2);
         assert_eq!(visible["decode_last_failure"], "vaapi_open");
+        assert_eq!(visible["decode_codec"], "h264");
+        assert_eq!(
+            visible["va_last_open_failure"],
+            json!({"codec":"h265", "stage":"no_decode_entrypoint"})
+        );
         for hold in [true, false] {
             if external {
                 gate.external(
@@ -430,6 +443,8 @@ async fn hold_erases_decoder_history_before_re_admission() {
             assert_eq!(hidden["decode_fallbacks"], 0);
             assert_eq!(hidden["va_reuses"], 0);
             assert_eq!(hidden["decode_last_failure"], "none");
+            assert!(hidden["decode_codec"].is_null());
+            assert!(hidden["va_last_open_failure"].is_null());
         }
     }
 }

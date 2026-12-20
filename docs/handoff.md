@@ -38,19 +38,19 @@ gh run list --branch main --limit 3
   records delivered work; the [M2 plan](m2-implementation-plan.md) proposes
   review boundaries, not GitHub PR numbers. Check the actual implementation.
 
-## Last verified product checkpoint · after #175
+## Last verified product checkpoint · after #177
 
 - M1 recorder and Live shipped. M2 detection/tracking is in progress. The pilot
-  runs **v0.1.2** alongside Frigate. [Alpha.12 results](https://github.com/luizbon/corvette-nvr/issues/170#issuecomment-7879664831)
-  showed ten analysis drops and a 318 ms keyframe on the approved 1080p/15 fps
-  relay **without** inference at 0.5 CPU / 192 MiB. The backend could be masked
-  by a reset. Do not infer hardware acceleration from that trial.
-- **Active: [#176](https://github.com/luizbon/corvette-nvr/issues/176)** before
+  runs **v0.1.2** alongside Frigate. [Alpha.13 results](https://github.com/luizbon/corvette-nvr/issues/170#issuecomment-7880543838)
+  confirmed VA-API on the fixture but two failed opens, CPU fallback and loss on
+  the permitted relay at 0.5 CPU / 192 MiB without inference. #176 is closed.
+- **Active: [#178](https://github.com/luizbon/corvette-nvr/issues/178)** for
   [#170](https://github.com/luizbon/corvette-nvr/issues/170), related #37 and #51.
   Check the latest issue evidence. Follow [delivery](delivery.md) with the named
-  preview. Verify [decoder evidence](../README.md) on the fixture, then the same
-  relay without inference. Stop on fallback, loss or regression. Do not promote
-  without sustained real motion and successful inference without analysis loss.
+  preview. Verify [codec and open-stage evidence](../README.md) on the fixture,
+  then the same relay without inference. Stop on fallback, loss or regression.
+  Distinguish the driver probe from frame submission. Do not promote without
+  sustained real motion and successful inference without analysis loss.
 - Home Assistant is deferred. Keep the [separate MQTT integration](home-assistant.md)
   selective and opt-in; no HA-wide inventory/event forwarding or broker changes.
   In [advisory mode](../README.md#origin-controlled-streaming-pilot), the

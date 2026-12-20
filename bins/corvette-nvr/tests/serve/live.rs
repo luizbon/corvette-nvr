@@ -593,6 +593,7 @@ async fn hd_1080p_inter_frame_separates_decode_motion_skips_and_recording() {
                 assert!(door["va_open_us"].as_u64().expect("device open") > 0);
                 assert_eq!(door["va_reset_us"], 0);
                 assert_eq!(door["keyframe_decode_us"], door["decode_us"]);
+                assert_eq!(door["decode_codec"], "h264");
                 assert_eq!(door["decode_requested"], "vaapi");
                 assert_eq!(door["decode_pending"], false);
                 assert_eq!(door["va_reuses"], 0);
@@ -600,9 +601,14 @@ async fn hd_1080p_inter_frame_separates_decode_motion_skips_and_recording() {
                     assert_eq!(door["decode_backend"], "cpu");
                     assert_eq!(door["decode_fallbacks"], 1);
                     assert_eq!(door["decode_last_failure"], "vaapi_open");
+                    assert_eq!(door["va_last_open_failure"]["codec"], "h264");
+                    if !cfg!(target_os = "linux") {
+                        assert_eq!(door["va_last_open_failure"]["stage"], "platform");
+                    }
                 } else {
                     assert_eq!(door["decode_backend"], "vaapi");
                     assert_eq!(door["decode_fallbacks"], 0);
+                    assert!(door["va_last_open_failure"].is_null());
                     assert_eq!(door["decode_last_failure"], "none");
                 }
                 if cfg!(not(target_os = "linux")) {
@@ -653,6 +659,8 @@ async fn hd_1080p_inter_frame_separates_decode_motion_skips_and_recording() {
         let door = &stats["cameras"]["door"];
         assert_eq!(door["decode_requested"], "none");
         assert_eq!(door["decode_last_failure"], "none");
+        assert!(door["decode_codec"].is_null());
+        assert!(door["va_last_open_failure"].is_null());
         assert_eq!(door["decode_pending"], false);
         assert_eq!(door["decode_fallbacks"], 0);
         assert_eq!(door["va_reuses"], 0);

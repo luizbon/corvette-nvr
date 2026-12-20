@@ -555,7 +555,14 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   count fallback and flush reuse across gaps, and erase history on holds.
   See the PR for exact-head CRAP, affected mutation, deduplication,
   [CI](https://github.com/luizbon/corvette-nvr/pull/177/checks) and merge status.
-  Target v0.2.0-alpha.13 for isolated verification before closing #176.
+  Merged `eb00a6f`; [alpha.13 field results](https://github.com/luizbon/corvette-nvr/issues/170#issuecomment-7880543838)
+  confirmed CPU fallback on the relay. #176 closed.
+
+- [PR 24n / #179](https://github.com/luizbon/corvette-nvr/pull/179) tracks
+  #178 and partial #170 / #37 (REQ-ING-003/006). Separate last successful input
+  codec from the last failed open and its bounded stage. Verify on alpha.14
+  before closing #178. See PR for exact-head CRAP, affected mutation, deduplication,
+  [CI](https://github.com/luizbon/corvette-nvr/pull/179/checks) and merge status.
 
 ## After M2
 
