@@ -15,6 +15,15 @@ pub use super::{Model, ModelError};
 mod mobilenet;
 pub use mobilenet::MobileNet;
 
+/// End of each synchronous input/execution phase. Output decoding and filtering
+/// finish only when the caller consumes the returned detections.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Crop,
+    Tensor,
+    Graph,
+}
+
 pub const MARKER: Model<'static> = Model {
     file: "marker.tflite",
     sha256: "ecd676adfb35109f3f999336b0cbf453ab50ebed8460def0577f6edf804530d7",
@@ -79,7 +88,7 @@ impl<'a> Legacy<'a> {
 
     /// Caller supplies the model's quantized RGB samples, row-major NHWC.
     pub fn infer(&mut self, rgb: &[i8]) -> Result<&[Detection<'a>], ModelError> {
-        self.decode_result(self.cpu.run(rgb)?)
+        self.decode_result(self.cpu.run(rgb, |_| {})?)
     }
 
     /// Run a limited-range BT.601 crop on a model trained for RGB in [0,1].
@@ -90,9 +99,9 @@ impl<'a> Legacy<'a> {
         region: Rect,
         masks: &Masks,
     ) -> Result<impl Iterator<Item = Detection<'a>>, ModelError> {
-        let (crop, outputs) = self
-            .cpu
-            .run_crop(frame, region, &self.table, &mut self.input)?;
+        let (crop, outputs) =
+            self.cpu
+                .run_crop(frame, region, &self.table, &mut self.input, |_| {})?;
         Ok(crop.filtered(self.decode_result(outputs)?, masks))
     }
 
@@ -167,13 +176,19 @@ impl CpuPlan {
         region: Rect,
         table: &RgbTable<T>,
         input: &mut Vec<T>,
+        mut finished: impl FnMut(Phase),
     ) -> Result<(Crop, TVec<TValue>), ModelError> {
         let [_, h, w, _] = self.shape;
         let crop = frame.prepare(region, (w, h), table, input)?;
-        Ok((crop, self.run(input)?))
+        finished(Phase::Crop);
+        Ok((crop, self.run(input, finished)?))
     }
 
-    fn run<T: Datum + Copy>(&self, rgb: &[T]) -> Result<TVec<TValue>, ModelError> {
+    fn run<T: Datum + Copy>(
+        &self,
+        rgb: &[T],
+        mut finished: impl FnMut(Phase),
+    ) -> Result<TVec<TValue>, ModelError> {
         if rgb.len() != self.shape.iter().product::<usize>() {
             return Err(ModelError::Length);
         }
@@ -186,9 +201,13 @@ impl CpuPlan {
                 Ok(())
             })
             .map_err(|_| ModelError::Run)?;
-        self.plan
+        finished(Phase::Tensor);
+        let outputs = self
+            .plan
             .run(tvec!(input.into()))
-            .map_err(|_| ModelError::Run)
+            .map_err(|_| ModelError::Run)?;
+        finished(Phase::Graph);
+        Ok(outputs)
     }
 }
 

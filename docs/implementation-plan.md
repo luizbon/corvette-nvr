@@ -564,6 +564,13 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   before closing #178. See PR for exact-head CRAP, affected mutation, deduplication,
   [CI](https://github.com/luizbon/corvette-nvr/pull/179/checks) and merge status.
 
+- [PR 24o / #182](https://github.com/luizbon/corvette-nvr/pull/182) tracks
+  #181 and partial #170 (REQ-DET-003, related #51 / #53). Time six sequential
+  calls on the pinned public fixture, then measure alpha.15 on the old host.
+  Keep live qualification separate. See PR for exact-head CRAP, affected
+  mutation, deduplication, [CI](https://github.com/luizbon/corvette-nvr/pull/182/checks)
+  and merge status.
+
 ## After M2
 
 - **M3:** Build on #26 with session hardening and auditing. Use tracked events for review aggregation, complete MQTT parity and add notifications. Add previews, exports, cases, media reconciliation, WebRTC and Birdseye. Verify Home Assistant contracts and that referenced recordings survive retention.

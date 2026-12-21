@@ -34,3 +34,16 @@ Split on Annex B start codes, omit the SEI and base64-encode each remaining
 NAL without its start code or line breaks. Use the SPS and PPS in the test's
 `sprop-parameter-sets` and the IDR in `hopper.idr.b64`. Encoder versions may
 differ; keep the three NALs together. No FFmpeg dependency at test time.
+
+### Offline phase benchmark
+
+`hopper.i420` is the same public portrait, converted once to tightly packed
+limited-range BT.601 Y, U, V (300×300, 4:2:0). The CLI embeds these exact bytes;
+it accepts neither image paths nor runtime conversion flags. Reproduce using
+FFmpeg 8.1.1 in a scratch directory containing `hopper.rgb`:
+
+```sh
+ffmpeg -f rawvideo -pix_fmt rgb24 -s 300x300 -i hopper.rgb -pix_fmt yuv420p -frames:v 1 -f rawvideo hopper.i420
+```
+
+SHA-256: `dde915e038419108e4b7fd508239d5e9e8b604383c9462a6f6534369d4ee7dd7`.

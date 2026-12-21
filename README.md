@@ -361,6 +361,31 @@ then projects boxes into full-frame coordinates before applying label masks.
 The test checks that the renamed tie is masked and the person reaches tracking
 as `visitor`. It does not connect to a real camera.
 
+#### Offline MobileNet profile (Unix)
+
+```sh
+cargo run --locked --release -p corvette-nvr -- mobilenet-profile crates/corvette-inference/fixtures/coral
+```
+
+Use `/usr/share/corvette-nvr` as the model directory in the release image.
+The command loads the digest-pinned graph once, then runs the live detector
+synchronously on the entire embedded [public I420 portrait](crates/corvette-inference/fixtures/coral/README.md#offline-phase-benchmark)
+with empty masks. It opens no cameras, sockets or config. One JSON report
+contains `model_load_ns`, `first` and five `warm` calls. Each call counts
+`detections` after filtering and partitions monotonic `wall_ns` into:
+
+- `crop_ns`: validate planes, crop/resize and convert to RGB;
+- `tensor_ns`: check length, allocate and copy the model input;
+- `graph_ns`: execute the `tract` plan;
+- `output_ns`: extract heads, decode, suppress overlaps, project and count.
+
+Compare warm medians on the same host and quota, not debug or CI timings.
+Wall time includes preemption and throttling, not worker admission or RTSP.
+There are no skipped calls. For #181 run an isolated, network-disabled preview
+at 0.5 CPU and 192 MiB with swap disabled; record the cgroup's `cpu.max`,
+`cpu.stat` deltas (usage, throttle periods and time), `memory.peak` and OOM
+events separately before removing the container. This is not live throughput.
+
 #### Offline INT8 check (Unix)
 
 `corvette-nvr model-check <directory>` opens only

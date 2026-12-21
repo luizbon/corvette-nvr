@@ -1,6 +1,6 @@
 //! Coral SSD MobileNet v1 COCO. Each predictor uses a different affine
 //! quantization. Combine them only after dequantizing, never as raw bytes.
-use super::{CpuGraph, CpuPlan, Model, ModelError, RgbTable, float_slice};
+use super::{CpuGraph, CpuPlan, Model, ModelError, Phase, RgbTable, float_slice};
 use crate::{Decoder, Detection, DetectorBackend, I420, Output};
 use corvette_tracking::{Masks, Rect};
 use std::path::Path;
@@ -58,9 +58,20 @@ impl<'a> MobileNet<'a> {
         region: Rect,
         masks: &Masks,
     ) -> Result<impl Iterator<Item = Detection<'a>>, ModelError> {
-        let (crop, outputs) = self
-            .cpu
-            .run_crop(frame, region, &self.table, &mut self.input)?;
+        self.detect_observed(frame, region, masks, |_| {})
+    }
+
+    /// Same detector as `detect`, with phase boundaries for offline profiling.
+    pub fn detect_observed(
+        &mut self,
+        frame: &I420<'_>,
+        region: Rect,
+        masks: &Masks,
+        finished: impl FnMut(Phase),
+    ) -> Result<impl Iterator<Item = Detection<'a>>, ModelError> {
+        let (crop, outputs) =
+            self.cpu
+                .run_crop(frame, region, &self.table, &mut self.input, finished)?;
         Ok(crop.filtered(self.decode(&outputs)?, masks))
     }
 
@@ -91,7 +102,7 @@ impl<'a> DetectorBackend<'a> for MobileNet<'a> {
     type Sample = u8;
     /// One 300×300 interleaved RGB image. The model already expects bytes.
     fn infer(&mut self, rgb: &[u8]) -> Result<&[Detection<'a>], ModelError> {
-        let outputs = self.cpu.run(rgb)?;
+        let outputs = self.cpu.run(rgb, |_| {})?;
         self.decode(&outputs)
     }
 }

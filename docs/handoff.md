@@ -38,19 +38,21 @@ gh run list --branch main --limit 3
   records delivered work; the [M2 plan](m2-implementation-plan.md) proposes
   review boundaries, not GitHub PR numbers. Check the actual implementation.
 
-## Last verified product checkpoint · after #177
+## Last verified product checkpoint · after #179
 
 - M1 recorder and Live shipped. M2 detection/tracking is in progress. The pilot
-  runs **v0.1.2** alongside Frigate. [Alpha.13 results](https://github.com/luizbon/corvette-nvr/issues/170#issuecomment-7880543838)
-  confirmed VA-API on the fixture but two failed opens, CPU fallback and loss on
-  the permitted relay at 0.5 CPU / 192 MiB without inference. #176 is closed.
-- **Active: [#178](https://github.com/luizbon/corvette-nvr/issues/178)** for
-  [#170](https://github.com/luizbon/corvette-nvr/issues/170), related #37 and #51.
-  Check the latest issue evidence. Follow [delivery](delivery.md) with the named
-  preview. Verify [codec and open-stage evidence](../README.md) on the fixture,
-  then the same relay without inference. Stop on fallback, loss or regression.
-  Distinguish the driver probe from frame submission. Do not promote without
-  sustained real motion and successful inference without analysis loss.
+  runs **v0.1.2** alongside Frigate. Alpha.14 confirmed H.264 VA-API on the
+  fixture but no usable HEVC decode entrypoint for the tested relay. #178 is
+  closed. The [synthetic screen](https://github.com/luizbon/corvette-nvr/issues/170#issuecomment-7895161749)
+  showed long warm inference times; its continuity controls did not pass.
+- **Active: [#181](https://github.com/luizbon/corvette-nvr/issues/181)** for
+  [#170](https://github.com/luizbon/corvette-nvr/issues/170). Independent
+  [AVX2 measurements](https://github.com/luizbon/corvette-nvr/issues/181#issuecomment-7897659060)
+  point to graph execution. Follow [delivery](delivery.md) with a verified
+  named preview. Run the [offline benchmark](../README.md#offline-mobilenet-profile-unix)
+  only after passing baseline controls. No relay needed. Compare the same
+  limits before optimizing. Do not enable pilot detection or close #170 from
+  offline evidence; it needs sustained real motion and loss-free analysis.
 - Home Assistant is deferred. Keep the [separate MQTT integration](home-assistant.md)
   selective and opt-in; no HA-wide inventory/event forwarding or broker changes.
   In [advisory mode](../README.md#origin-controlled-streaming-pilot), the
