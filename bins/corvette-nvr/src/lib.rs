@@ -36,8 +36,8 @@ where
     match argv.first().map(String::as_str) {
         Some("version") => cmd_version(out),
         #[cfg(unix)]
-        Some("mobilenet-profile") => match &argv[1..] {
-            [root] => profile::run(Path::new(root), out, err),
+        Some(cmd @ ("mobilenet-profile" | "mobilenet-operators")) => match &argv[1..] {
+            [root] => profile::run(Path::new(root), cmd == "mobilenet-operators", out, err),
             _ => print_usage(err),
         },
         #[cfg(unix)]
@@ -436,7 +436,7 @@ pub fn run_serve_with_cancel<W1: Write, W2: Write>(
 fn print_usage<W: Write>(err: &mut W) -> ExitCode {
     let _ = writeln!(
         err,
-        "Usage: corvette-nvr <version|hardware-info|motion-check|model-check <directory>|mobilenet-profile <directory>|print-schema|verify-requirements [req_dir] [root]|validate-config <path>|import-frigate-config <path>|init-admin <path>|init-viewer <path> <username>|serve <path>>"
+        "Usage: corvette-nvr <version|hardware-info|motion-check|model-check <directory>|mobilenet-profile <directory>|mobilenet-operators <directory>|print-schema|verify-requirements [req_dir] [root]|validate-config <path>|import-frigate-config <path>|init-admin <path>|init-viewer <path> <username>|serve <path>>"
     );
     ExitCode::FAILURE
 }

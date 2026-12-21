@@ -386,6 +386,29 @@ at 0.5 CPU and 192 MiB with swap disabled; record the cgroup's `cpu.max`,
 `cpu.stat` deltas (usage, throttle periods and time), `memory.peak` and OOM
 events separately before removing the container. This is not live throughput.
 
+To attribute graph time without instrumenting the live worker, run the same
+six calls with operator timing enabled:
+
+```sh
+cargo run --locked --release -p corvette-nvr -- mobilenet-operators crates/corvette-inference/fixtures/coral
+```
+
+Each call adds `operators` keyed by optimized operator name. `calls` counts
+actual evaluations, not model nodes or inner kernel invocations. `ns` measures
+`tract` evaluation only. Add these totals **once** to `unaccounted_ns` to get
+`graph_ns`. The remainder includes plan setup, scheduling, clocks and aggregation.
+`OptMatMul.dispatch` subdivides its total by effective output `m`, `n`, selected
+`mode` and `kernel`. The profiler applies tract-core 0.23.11's mode picker to
+the executed output shape, not CPU flags. Missing selection data gives an
+`unknown` kernel. This identifies the selected implementation, not instruction
+counts or cycles spent inside a microkernel.
+
+Use `mobilenet-profile` as the uninstrumented control. Report the signed
+change in warm median `graph_ns` (instrumented / control − 1) alongside
+first calls and cgroup data under the [same controls](docs/delivery.md#offline-diagnostic-continuity).
+That difference includes host variation; it is not `unaccounted_ns` or a
+performance threshold for shared CI.
+
 #### Offline INT8 check (Unix)
 
 `corvette-nvr model-check <directory>` opens only

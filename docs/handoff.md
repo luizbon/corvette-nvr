@@ -56,15 +56,15 @@ Review new or changed external heads against their issues and prior feedback.
 Coordinate conflicts without modifying the contributor's branch. Track review
 outcomes on GitHub; keep watching the active implementation PR independently.
 
-## Last verified product checkpoint · after #182
+## Last verified product checkpoint · after #187
 
 - M1 recorder and Live shipped. M2 detection/tracking is in progress. The pilot
   runs **v0.1.2** alongside Frigate. Alpha.14 confirmed H.264 VA-API on the
   fixture but no usable HEVC decode entrypoint for the tested relay (#178).
 - [Alpha.15 field evidence](https://github.com/luizbon/corvette-nvr/issues/181#issuecomment-7899953163)
   closed #181: graph execution took 99.946% of warm wall time at half a CPU.
-  **Next: [#186](https://github.com/luizbon/corvette-nvr/issues/186)**. Attribute
-  that cost to executed operators and kernel dispatch, comparing with the
+  **Active: [#186](https://github.com/luizbon/corvette-nvr/issues/186)**. Compare
+  `mobilenet-operators` from verified alpha.16 with the
   [offline control](../README.md#offline-mobilenet-profile-unix) under the
   [field protocol](delivery.md#offline-diagnostic-continuity). No relay needed.
   Do not enable pilot detection or close #170 from offline evidence; it needs

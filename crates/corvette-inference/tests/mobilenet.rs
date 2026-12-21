@@ -1,6 +1,10 @@
 #![cfg(unix)]
 #![allow(clippy::expect_used)]
-use corvette_inference::{DetectorBackend, ModelError, legacy::MobileNet};
+use corvette_inference::{
+    Detection, DetectorBackend, I420, ModelError,
+    legacy::{MobileNet, operators::OperatorProfile},
+};
+use corvette_tracking::{Masks, Rect};
 use std::{fs, path::Path};
 
 // @REQ-DET-003 @REQ-DET-004
@@ -13,6 +17,32 @@ fn trained_mobilenet_matches_litert_above_half_after_nms() {
         assert_eq!(detector.infer(&vec![0; length]), Err(ModelError::Length));
     }
     let rows = detector.infer(&image).expect("tract");
+    reference(rows);
+}
+
+// @REQ-DET-003 @REQ-DET-004
+#[test]
+fn instrumented_portrait_preserves_reference_detections() {
+    let mut detector =
+        MobileNet::load(Path::new("fixtures/coral"), &[(31, "necktie")]).expect("model");
+    let (y, uv) = include_bytes!("../fixtures/coral/hopper.i420").split_at(90000);
+    let (u, v) = uv.split_at(22500);
+    let frame = I420::from_planes((300, 300), [y, u, v]).expect("portrait");
+    let area = Rect {
+        left: 0,
+        top: 0,
+        right: 299,
+        bottom: 299,
+    };
+    let mut profile = OperatorProfile::new();
+    let rows: Vec<_> = detector
+        .detect_profiled(&frame, area, &Masks::default(), |_| {}, &mut profile)
+        .expect("profile")
+        .collect();
+    reference(&rows);
+}
+
+fn reference(rows: &[Detection<'_>]) {
     // LiteRT BUILTIN_REF on the original graph, duplicate people suppressed.
     assert_eq!(rows.len(), 2, "{rows:?}");
     for (row, (id, name, score, edges)) in rows.iter().zip([

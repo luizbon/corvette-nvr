@@ -1,9 +1,9 @@
 //! Coral SSD MobileNet v1 COCO. Each predictor uses a different affine
 //! quantization. Combine them only after dequantizing, never as raw bytes.
-use super::{CpuGraph, CpuPlan, Model, ModelError, Phase, RgbTable, float_slice};
+use super::{CpuGraph, CpuPlan, Model, ModelError, Phase, RgbTable, float_slice, operators};
 use crate::{Decoder, Detection, DetectorBackend, I420, Output};
 use corvette_tracking::{Masks, Rect};
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 use tract_tflite::prelude::*;
 
 const LEVELS: [usize; 6] = [1083, 600, 150, 54, 24, 6];
@@ -69,9 +69,39 @@ impl<'a> MobileNet<'a> {
         masks: &Masks,
         finished: impl FnMut(Phase),
     ) -> Result<impl Iterator<Item = Detection<'a>>, ModelError> {
-        let (crop, outputs) =
-            self.cpu
-                .run_crop(frame, region, &self.table, &mut self.input, finished)?;
+        self.detect_with(frame, region, masks, finished, TypedRunnableModel::run)
+    }
+
+    /// Like `detect_observed`, additionally accumulate executed operator totals.
+    pub fn detect_profiled(
+        &mut self,
+        frame: &I420<'_>,
+        region: Rect,
+        masks: &Masks,
+        finished: impl FnMut(Phase),
+        profile: &mut operators::OperatorProfile,
+    ) -> Result<impl Iterator<Item = Detection<'a>>, ModelError> {
+        self.detect_with(frame, region, masks, finished, |plan, inputs| {
+            operators::execute(plan, inputs, profile)
+        })
+    }
+
+    fn detect_with(
+        &mut self,
+        frame: &I420<'_>,
+        region: Rect,
+        masks: &Masks,
+        finished: impl FnMut(Phase),
+        execute: impl FnOnce(&Arc<TypedRunnableModel>, TVec<TValue>) -> TractResult<TVec<TValue>>,
+    ) -> Result<impl Iterator<Item = Detection<'a>>, ModelError> {
+        let (crop, outputs) = self.cpu.run_crop(
+            frame,
+            region,
+            &self.table,
+            &mut self.input,
+            finished,
+            execute,
+        )?;
         Ok(crop.filtered(self.decode(&outputs)?, masks))
     }
 
@@ -102,7 +132,7 @@ impl<'a> DetectorBackend<'a> for MobileNet<'a> {
     type Sample = u8;
     /// One 300×300 interleaved RGB image. The model already expects bytes.
     fn infer(&mut self, rgb: &[u8]) -> Result<&[Detection<'a>], ModelError> {
-        let outputs = self.cpu.run(rgb, |_| {})?;
+        let outputs = self.cpu.run(rgb, |_| {}, TypedRunnableModel::run)?;
         self.decode(&outputs)
     }
 }
