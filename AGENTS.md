@@ -89,6 +89,13 @@ verification evidence; the commands above are project tooling, not UB-mode.
 Work on **one PR at a time**. Do not start the next PR until the current one
 has passed every gate and GitHub confirms it was merged.
 
+Check external contributions **once per UTC day during active work**, not on
+every prompt or handoff. Use the [daily contributor check](docs/handoff.md#daily-contributor-check)
+to share the last successful scan across harnesses. This does not limit checks
+on the active PR or an explicit request to review a specific contribution.
+Inspect fork changes before authorising CI; that approval is not a merge review.
+Apply the same exact-head gates to outside contributions.
+
 1. Start a focused branch from up-to-date `main`. Identify the GitHub issues,
    requirement IDs and acceptance criteria in scope. Track the PR number/link,
    issue numbers, gate results and merge status in `docs/implementation-plan.md`.

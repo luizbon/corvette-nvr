@@ -82,3 +82,30 @@ Without access, leave an explicit field-validation gap on the issue.
   playback again, and keep the release image for reproduction. If replacing
   a service, restore its matching image, config and data on failure. Link the
   sanitised results and remaining limitations from the PR and issue.
+
+## Offline diagnostic continuity
+
+For a network-disabled fixture run, check continuity by **feed identity**, not
+by a constant count of online cameras. Apply this prospectively; never
+reclassify a failed attempt. Keep the operator safeguards above.
+
+1. Before launch, declare the required feeds from prior continuous observations,
+   the complete inventory, playback probes and resource limits. Add every feed
+   online in all three initial samples. Freeze this set before testing; never
+   select survivors afterwards. Observe for at least 90 seconds before launch.
+2. At every interval before, during and after, require the full inventory,
+   healthy services without restarts, successful authenticated playback and
+   resources within budget. Every required feed must remain online. For **all**
+   feeds online at both ends of an interval, require increasing packet counters.
+   Fail on any reported drop, even for an intermittent feed.
+3. Record additional feeds joining and leaving separately. Those transitions
+   alone are neither a continuity failure nor proof of privacy. Never suppress a
+   stream, change exclusions or substitute an arrival for a missing required feed.
+   On failure stop, clean up and verify recovery. Report the result separately
+   from live qualification.
+
+[Alpha.15 comparison](https://github.com/luizbon/corvette-nvr/issues/181#issuecomment-7899953163):
+for like-for-like repeats use the same six required feeds as a minimum, four
+playback probes, stable CPU below 5% per interval, stable RSS below 50,000,000
+bytes and at most 110% of initial RSS. Keep the isolated preview at 0.5 CPU,
+192 MiB and no swap. Record throttling, peak memory and OOM status separately.

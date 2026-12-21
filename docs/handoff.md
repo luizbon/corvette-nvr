@@ -19,13 +19,12 @@ From the repository root, inspect without changing branches or deployments:
 ```sh
 git status -sb
 git log -3 --oneline
-gh pr list --state open --json number,title,author,headRefName,isDraft
 gh issue list --state open --limit 100
 gh release list --limit 5
 gh run list --branch main --limit 3
 ```
 
-- Preserve local edits. Check the current branch's PR, author, reviews, head,
+- Preserve local edits. For the active PR, check author, reviews, head,
   checks and last evidence comment (`gh pr view NUMBER --comments` and
   `gh pr checks NUMBER`). Do not assume another contributor's PR is yours.
   Coordinate overlapping work. Never reset a dirty checkout to make a gate pass.
@@ -38,21 +37,38 @@ gh run list --branch main --limit 3
   records delivered work; the [M2 plan](m2-implementation-plan.md) proposes
   review boundaries, not GitHub PR numbers. Check the actual implementation.
 
-## Last verified product checkpoint · after #179
+### Daily contributor check
+
+On the first session of the UTC day, check for outside submissions. On resume,
+use the guard below instead of listing PRs unconditionally. It stores only the
+last successful scan date in local Git config, shared by worktrees of this
+clone. No scheduled job, background polling or committed state is needed.
+
+```sh
+today=$(date -u +%F)
+if [ "$(git config --local --get corvette.externalReviewDay || :)" != "$today" ]; then
+  gh pr list --state open --limit 100 --json number,title,author,headRefName,headRefOid,isDraft &&
+    git config --local corvette.externalReviewDay "$today"
+fi
+```
+
+Review new or changed external heads against their issues and prior feedback.
+Coordinate conflicts without modifying the contributor's branch. Track review
+outcomes on GitHub; keep watching the active implementation PR independently.
+
+## Last verified product checkpoint · after #182
 
 - M1 recorder and Live shipped. M2 detection/tracking is in progress. The pilot
   runs **v0.1.2** alongside Frigate. Alpha.14 confirmed H.264 VA-API on the
-  fixture but no usable HEVC decode entrypoint for the tested relay. #178 is
-  closed. The [synthetic screen](https://github.com/luizbon/corvette-nvr/issues/170#issuecomment-7895161749)
-  showed long warm inference times; its continuity controls did not pass.
-- **Active: [#181](https://github.com/luizbon/corvette-nvr/issues/181)** for
-  [#170](https://github.com/luizbon/corvette-nvr/issues/170). Independent
-  [AVX2 measurements](https://github.com/luizbon/corvette-nvr/issues/181#issuecomment-7897659060)
-  point to graph execution. Follow [delivery](delivery.md) with a verified
-  named preview. Run the [offline benchmark](../README.md#offline-mobilenet-profile-unix)
-  only after passing baseline controls. No relay needed. Compare the same
-  limits before optimizing. Do not enable pilot detection or close #170 from
-  offline evidence; it needs sustained real motion and loss-free analysis.
+  fixture but no usable HEVC decode entrypoint for the tested relay (#178).
+- [Alpha.15 field evidence](https://github.com/luizbon/corvette-nvr/issues/181#issuecomment-7899953163)
+  closed #181: graph execution took 99.946% of warm wall time at half a CPU.
+  **Next: [#186](https://github.com/luizbon/corvette-nvr/issues/186)**. Attribute
+  that cost to executed operators and kernel dispatch, comparing with the
+  [offline control](../README.md#offline-mobilenet-profile-unix) under the
+  [field protocol](delivery.md#offline-diagnostic-continuity). No relay needed.
+  Do not enable pilot detection or close #170 from offline evidence; it needs
+  sustained real motion and loss-free analysis.
 - Home Assistant is deferred. Keep the [separate MQTT integration](home-assistant.md)
   selective and opt-in; no HA-wide inventory/event forwarding or broker changes.
   In [advisory mode](../README.md#origin-controlled-streaming-pilot), the

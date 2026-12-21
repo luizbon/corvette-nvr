@@ -571,6 +571,14 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   mutation, deduplication, [CI](https://github.com/luizbon/corvette-nvr/pull/182/checks)
   and merge status.
 
+- [PR 24p / #187](https://github.com/luizbon/corvette-nvr/pull/187) tracks
+  #185 and references the [completed #181 validation](https://github.com/luizbon/corvette-nvr/issues/181#issuecomment-7899953163)
+  and open #170. Share one daily contributor scan across worktrees and record
+  the [offline continuity protocol](delivery.md#offline-diagnostic-continuity).
+  See the PR for exact-head CRAP, mutation applicability, deduplication,
+  [CI](https://github.com/luizbon/corvette-nvr/pull/187/checks) and merge status.
+  Documentation only; no binary or pilot change.
+
 ## After M2
 
 - **M3:** Build on #26 with session hardening and auditing. Use tracked events for review aggregation, complete MQTT parity and add notifications. Add previews, exports, cases, media reconciliation, WebRTC and Birdseye. Verify Home Assistant contracts and that referenced recordings survive retention.
