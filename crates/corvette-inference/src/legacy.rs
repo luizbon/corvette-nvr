@@ -14,7 +14,7 @@ pub use super::{Model, ModelError};
 
 mod mobilenet;
 pub mod operators;
-pub use mobilenet::MobileNet;
+pub use mobilenet::{MobileNet, SpatialLayout};
 
 /// End of each synchronous input/execution phase. Output decoding and filtering
 /// finish only when the caller consumes the returned detections.

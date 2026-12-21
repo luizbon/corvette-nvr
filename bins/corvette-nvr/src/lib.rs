@@ -36,10 +36,21 @@ where
     match argv.first().map(String::as_str) {
         Some("version") => cmd_version(out),
         #[cfg(unix)]
-        Some(cmd @ ("mobilenet-profile" | "mobilenet-operators")) => match &argv[1..] {
-            [root] => profile::run(Path::new(root), cmd == "mobilenet-operators", out, err),
-            _ => print_usage(err),
-        },
+        Some(cmd @ ("mobilenet-profile" | "mobilenet-operators")) => {
+            use corvette_inference::legacy::SpatialLayout;
+            let (root, layout) = match &argv[1..] {
+                [root] => (root, SpatialLayout::Direct),
+                [root, flag] if flag == "--coalesce" => (root, SpatialLayout::Coalesced),
+                _ => return print_usage(err),
+            };
+            profile::run(
+                Path::new(root),
+                cmd == "mobilenet-operators",
+                layout,
+                out,
+                err,
+            )
+        }
         #[cfg(unix)]
         Some("model-check") => match &argv[1..] {
             [root] => match analysis::model_check(Path::new(root)) {
@@ -436,7 +447,7 @@ pub fn run_serve_with_cancel<W1: Write, W2: Write>(
 fn print_usage<W: Write>(err: &mut W) -> ExitCode {
     let _ = writeln!(
         err,
-        "Usage: corvette-nvr <version|hardware-info|motion-check|model-check <directory>|mobilenet-profile <directory>|mobilenet-operators <directory>|print-schema|verify-requirements [req_dir] [root]|validate-config <path>|import-frigate-config <path>|init-admin <path>|init-viewer <path> <username>|serve <path>>"
+        "Usage: corvette-nvr <version|hardware-info|motion-check|model-check <directory>|mobilenet-profile <directory> [--coalesce]|mobilenet-operators <directory> [--coalesce]|print-schema|verify-requirements [req_dir] [root]|validate-config <path>|import-frigate-config <path>|init-admin <path>|init-viewer <path> <username>|serve <path>>"
     );
     ExitCode::FAILURE
 }

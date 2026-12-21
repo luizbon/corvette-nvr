@@ -409,6 +409,25 @@ first calls and cgroup data under the [same controls](docs/delivery.md#offline-d
 That difference includes host variation; it is not `unaccounted_ns` or a
 performance threshold for shared CI.
 
+#### Offline spatial layout experiment (#189)
+
+Append `--coalesce` **after** the model directory on either command above.
+Only the candidate report adds `"layout":"coalesced"`. Omit the flag for the
+original graph. There is no live switch. Keep the public portrait, digest,
+quota and host fixed. Alternate at least three matched `mobilenet-profile`
+pairs; separately compare `mobilenet-operators` subtotals. Compare warm wall
+times against run-to-run spread, not just the selected operator times.
+
+The pinned `Conv2d_6` through `Conv2d_11` pointwise layers are NHWC
+`[1,19,19,K]`, with K=256 then 512. Each uses 512 OHWI kernels, 1×1, group
+one, unit stride/dilation and `SameUpper` (zero actual padding). The direct
+optimized matrix has 19 outer rows and n=19. The experiment flattens H,W to
+1×361, leaving channels contiguous, then restores both axes before any
+spatial consumer. It reuses the quantized operations, bias and scale inputs;
+Tract can fuse zero-point correction, rescaling and ReLU6 differently.
+Check for **six** m=512, n=361 evaluations instead of n=19 in every traced
+call. Microkernel speed cannot be inferred from that subtotal alone.
+
 #### Offline INT8 check (Unix)
 
 `corvette-nvr model-check <directory>` opens only

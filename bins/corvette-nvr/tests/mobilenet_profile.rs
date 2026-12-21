@@ -45,30 +45,29 @@ fn profile_requires_one_pinned_model_and_never_prints_partial_results() {
 // @REQ-DET-003
 #[test]
 fn one_report_separates_first_call_and_five_warm_completions() {
-    check_report(CONTROL);
+    check_report(CONTROL, false);
+    check_report(CONTROL, true);
 }
 
 // @REQ-DET-003
 #[test]
 fn traced_calls_account_for_each_operator_and_matmul_dispatch() {
-    check_report(TRACE);
+    check_report(TRACE, false);
 }
 
-fn check_report(cmd: &str) {
+fn check_report(cmd: &str, coalesce: bool) {
+    let mut args = vec![
+        cmd.to_owned(),
+        "../../crates/corvette-inference/fixtures/coral".to_owned(),
+    ];
+    if coalesce {
+        args.push("--coalesce".into());
+    }
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    assert_eq!(
-        run(
-            [
-                cmd.into(),
-                "../../crates/corvette-inference/fixtures/coral".into()
-            ],
-            &mut out,
-            &mut err
-        ),
-        ExitCode::SUCCESS
-    );
+    assert_eq!(run(args, &mut out, &mut err), ExitCode::SUCCESS);
     assert!(err.is_empty());
     let report: serde_json::Value = serde_json::from_slice(&out).expect("one JSON report");
+    assert_eq!(report["layout"].as_str(), coalesce.then_some("coalesced"));
     assert!(report["model_load_ns"].is_u64());
     let warm = report["warm"].as_array().expect("warm calls");
     assert_eq!(warm.len(), 5);
@@ -82,12 +81,12 @@ fn check_report(cmd: &str) {
         if cmd == CONTROL {
             assert!(call.get("operators").is_none());
         } else {
-            check_operators(call);
+            check_operators(call, coalesce);
         }
     }
 }
 
-fn check_operators(call: &serde_json::Value) {
+fn check_operators(call: &serde_json::Value, coalesce: bool) {
     let ops = call["operators"].as_object().expect("operator totals");
     let accounted: u64 = ops
         .values()
@@ -100,7 +99,17 @@ fn check_operators(call: &serde_json::Value) {
     assert_eq!(ops["Source"]["calls"], 1);
     let mm = &ops["OptMatMul"];
     let modes = mm["dispatch"].as_array().expect("executed kernels");
-    assert!(!modes.is_empty());
+    let count = |n: u64| {
+        modes
+            .iter()
+            .filter(|v| v["m"] == 512 && v["n"] == n)
+            .map(|v| v["calls"].as_u64().expect("calls"))
+            .sum::<u64>()
+    };
+    assert_eq!(
+        (count(19), count(361)),
+        if coalesce { (0, 6) } else { (6, 0) }
+    );
     for entry in modes {
         assert!(!entry["kernel"].as_str().expect("kernel").is_empty());
         assert_ne!(entry["kernel"], "unknown");
@@ -117,4 +126,10 @@ fn check_operators(call: &serde_json::Value) {
                 .sum::<u64>()
         );
     }
+}
+
+// @REQ-DET-003
+#[test]
+fn only_the_offline_candidate_batches_all_six_pointwise_rows() {
+    check_report(TRACE, true);
 }

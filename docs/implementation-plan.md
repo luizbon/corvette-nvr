@@ -587,6 +587,15 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   exact-head CRAP, affected mutation, deduplication,
   [CI](https://github.com/luizbon/corvette-nvr/pull/188/checks) and merge status.
 
+- [PR 24r / #190](https://github.com/luizbon/corvette-nvr/pull/190) tracks
+  #189 (REQ-DET-003, related #186 and #170). Compare the six pinned MobileNet
+  pointwise layers with and without spatial row coalescing. Require matching
+  tensors, LiteRT tolerances, mask projection and executed dispatch before
+  [paired field trials](delivery.md#offline-diagnostic-continuity) on alpha.17.
+  Keep the live path direct. See PR for exact-head CRAP, affected mutation,
+  deduplication, [CI](https://github.com/luizbon/corvette-nvr/pull/190/checks)
+  and merge status. Close #189 only after recording the field decision.
+
 ## After M2
 
 - **M3:** Build on #26 with session hardening and auditing. Use tracked events for review aggregation, complete MQTT parity and add notifications. Add previews, exports, cases, media reconciliation, WebRTC and Birdseye. Verify Home Assistant contracts and that referenced recordings survive retention.

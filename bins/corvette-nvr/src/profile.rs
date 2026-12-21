@@ -2,7 +2,7 @@
 use corvette_inference::{
     I420, ModelError,
     legacy::{
-        MobileNet, Phase,
+        MobileNet, Phase, SpatialLayout,
         operators::{Dispatch, OperatorProfile, Total},
     },
 };
@@ -13,10 +13,11 @@ use std::{io::Write, path::Path, process::ExitCode, time::Instant};
 pub(super) fn run(
     root: &Path,
     trace: bool,
+    layout: SpatialLayout,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> ExitCode {
-    match profile(root, trace) {
+    match profile(root, trace, layout) {
         Ok(report) if writeln!(out, "{report}").is_ok() => ExitCode::SUCCESS,
         Ok(_) => ExitCode::FAILURE,
         Err(e) => {
@@ -26,9 +27,9 @@ pub(super) fn run(
     }
 }
 
-fn profile(root: &Path, trace: bool) -> Result<Value, ModelError> {
+fn profile(root: &Path, trace: bool, layout: SpatialLayout) -> Result<Value, ModelError> {
     let start = Instant::now();
-    let mut model = MobileNet::load(root, &[])?;
+    let mut model = MobileNet::load_for_profile(root, &[], layout)?;
     let load = start.elapsed();
     let image: &[u8; 135000] =
         include_bytes!("../../../crates/corvette-inference/fixtures/coral/hopper.i420");
@@ -61,7 +62,11 @@ fn profile(root: &Path, trace: bool) -> Result<Value, ModelError> {
     };
     let first = sample()?;
     let warm = (0..5).map(|_| sample()).collect::<Result<Vec<_>, _>>()?;
-    Ok(json!({"model_load_ns":load.as_nanos(),"first": first,"warm":warm}))
+    let mut report = json!({"model_load_ns":load.as_nanos(),"first": first,"warm":warm});
+    if let SpatialLayout::Coalesced = layout {
+        report["layout"] = json!("coalesced");
+    }
+    Ok(report)
 }
 
 fn add_operators(report: &mut Value, graph: u128, ops: OperatorProfile) -> Result<(), ModelError> {

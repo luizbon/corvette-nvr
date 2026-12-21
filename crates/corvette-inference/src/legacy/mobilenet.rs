@@ -11,6 +11,18 @@ const ROWS: usize = 1917;
 const STRIDE: usize = 91; // background followed by the sparse COCO table
 const SIDE: usize = 300;
 
+#[derive(Clone, Copy)]
+pub enum SpatialLayout {
+    Direct,
+    Coalesced,
+}
+
+const PINNED: Model<'static> = Model {
+    file: "mobilenet.tflite",
+    sha256: "138a58d0bf37fa48f86669c0978f8b60fdd465942bbd17faf9ff750f75a1c432",
+    labels: &[],
+};
+
 pub struct MobileNet<'a> {
     cpu: CpuPlan,
     input: Vec<u8>,
@@ -24,21 +36,28 @@ pub struct MobileNet<'a> {
 impl<'a> MobileNet<'a> {
     /// Only the reviewed predictor export, never the original custom-op graph.
     pub fn load(root: &Path, overrides: &[(usize, &'a str)]) -> Result<Self, ModelError> {
+        Self::load_for_profile(root, overrides, SpatialLayout::Direct)
+    }
+
+    /// Offline comparison only. Live callers always use `load`.
+    pub fn load_for_profile(
+        root: &Path,
+        overrides: &[(usize, &'a str)],
+        layout: SpatialLayout,
+    ) -> Result<Self, ModelError> {
         let labels: Vec<_> = include_str!("../../fixtures/coral/coco_labels.txt")
             .lines()
             .collect();
-        let model = Model {
-            file: "mobilenet.tflite",
-            sha256: "138a58d0bf37fa48f86669c0978f8b60fdd465942bbd17faf9ff750f75a1c432",
-            labels: &labels,
-        };
         let decoder = Decoder::new((SIDE, SIDE), &labels, overrides, 0.5, 0.5)
             .map_err(|_| ModelError::Output)?;
-        let graph = CpuGraph::load(root, &model)?;
+        let mut graph = CpuGraph::load(root, &PINNED)?;
         if graph.shape != [1, SIDE, SIDE, 3] {
             return Err(ModelError::Shape);
         }
         let anchors = anchors(graph.proto.root()).ok_or(ModelError::Output)?;
+        if let SpatialLayout::Coalesced = layout {
+            coalesce(&mut graph.model).map_err(|_| ModelError::Graph)?;
+        }
         Ok(Self {
             cpu: graph.compile()?,
             input: Vec::new(),
@@ -137,6 +156,43 @@ impl<'a> DetectorBackend<'a> for MobileNet<'a> {
     }
 }
 
+// Only the digest-checked NHWC graph above. Each of these 1x1 convolutions
+// has stride one, group one and no spatial padding. Reuse all weight, bias
+// and quantization inputs; restore H,W before any spatial consumer.
+fn coalesce(model: &mut TypedModel) -> TractResult<()> {
+    use tract_tflite::internal::tract_core::internal::AxisOp;
+    let flatten = AxisOp::Reshape(1, tvec!(19.into(), 19.into()), tvec!(1.into(), 361.into()));
+    let mut patch = TypedModelPatch::new("MobileNet spatial rows");
+    let mut views = Vec::new();
+    for layer in 6..=11 {
+        let name = pointwise(layer);
+        let before = format!("{name}.flatten");
+        let after = format!("{name}.restore");
+        let node = model.node_by_name(&name)?;
+        let mut inputs = patch.taps(model, &node.inputs)?;
+        inputs[0] = patch.wire_node(&before, flatten.clone(), &inputs[..1])?[0];
+        let flat = patch.wire_node(format!("{name}.pointwise"), node.op.clone(), &inputs)?;
+        let restored = patch.wire_node(&after, flatten.recip(), &flat)?;
+        views.extend([before, after]);
+        patch.shunt_outside(model, OutletId::new(node.id, 0), restored[0])?;
+    }
+    patch.apply(model)?;
+    // Lower just the new views before decluttering. Otherwise axis propagation
+    // cancels the reshape pair across the pointwise convolution.
+    for view in views {
+        let node = model.node_by_name(view)?;
+        let lowering = node.op.codegen(model, node)?.ok_or_else(|| {
+            tract_tflite::internal::tract_core::internal::format_err!("unresolved spatial view")
+        })?;
+        lowering.apply(model)?;
+    }
+    Ok(())
+}
+
+fn pointwise(layer: usize) -> String {
+    format!("FeatureExtractor/MobilenetV1/MobilenetV1/Conv2d_{layer}_pointwise/Relu6")
+}
+
 fn append(tensor: &Tensor, expected: usize, dest: &mut Vec<f32>) -> Result<(), ModelError> {
     if tensor.len() != expected {
         return Err(ModelError::Output);
@@ -166,6 +222,61 @@ fn anchors(root: tract_tflite::tflite::Model<'_>) -> Option<Vec<[f32; 4]>> {
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+
+    fn predictors_and_spatial_rows(coalesced: bool) -> TVec<TValue> {
+        use tract_tflite::internal::tract_core::ops::cnn::{Conv, PaddingSpec};
+        let mut graph = CpuGraph::load(Path::new("fixtures/coral"), &PINNED).expect("graph");
+        let model = &mut graph.model;
+        let mut outputs = model.output_outlets().expect("heads").to_vec();
+        for layer in 6..=11 {
+            let node = model.node_by_name(pointwise(layer)).expect("target");
+            let conv = node.op_as::<Conv>().expect("convolution");
+            let spec = &conv.pool_spec;
+            assert_eq!(conv.group, 1);
+            assert_eq!(spec.kernel_shape.as_slice(), &[1, 1]);
+            assert_eq!(&*spec.strides(), &[1, 1]);
+            assert_eq!(&*spec.dilations(), &[1, 1]);
+            assert_eq!(spec.padding, PaddingSpec::SameUpper);
+            let k = if layer == 6 { 256 } else { 512 };
+            let input = model.outlet_fact(node.inputs[0]).expect("activation");
+            assert_eq!(input.shape.as_concrete().expect("NHWC"), &[1, 19, 19, k]);
+            outputs.push(OutletId::new(node.id, 0));
+        }
+        model.select_output_outlets(&outputs).expect("tap outputs");
+        if coalesced {
+            coalesce(model).expect("reshape");
+        }
+        let image = include_bytes!("../../fixtures/coral/hopper.rgb");
+        graph
+            .compile()
+            .expect("compile")
+            .run(image, |_| {}, TypedRunnableModel::run)
+            .expect("run")
+    }
+
+    // @REQ-DET-003
+    #[test]
+    fn all_six_layers_including_every_row_tail_and_all_predictors_match() {
+        let direct = predictors_and_spatial_rows(false);
+        let candidate = predictors_and_spatial_rows(true);
+        assert_eq!((direct.len(), candidate.len()), (18, 18));
+        for (i, (a, b)) in direct.iter().zip(&candidate).enumerate() {
+            if i >= 12 {
+                assert_eq!(a.shape(), &[1, 19, 19, 512]);
+            }
+            assert!(**a == **b, "output {i} differs");
+        }
+    }
+
+    // @REQ-DET-003
+    #[test]
+    fn no_partial_patch_on_a_non_target_graph() {
+        let mut graph =
+            CpuGraph::load(Path::new("fixtures"), &super::super::MARKER).expect("signed");
+        let size = graph.model.nodes().len();
+        assert!(coalesce(&mut graph.model).is_err());
+        assert_eq!(graph.model.nodes().len(), size);
+    }
 
     // @REQ-DET-003 @REQ-DET-004
     #[test]

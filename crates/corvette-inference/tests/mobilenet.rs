@@ -2,7 +2,7 @@
 #![allow(clippy::expect_used)]
 use corvette_inference::{
     Detection, DetectorBackend, I420, ModelError,
-    legacy::{MobileNet, operators::OperatorProfile},
+    legacy::{MobileNet, SpatialLayout, operators::OperatorProfile},
 };
 use corvette_tracking::{Masks, Rect};
 use std::{fs, path::Path};
@@ -23,8 +23,15 @@ fn trained_mobilenet_matches_litert_above_half_after_nms() {
 // @REQ-DET-003 @REQ-DET-004
 #[test]
 fn instrumented_portrait_preserves_reference_detections() {
+    for layout in [SpatialLayout::Direct, SpatialLayout::Coalesced] {
+        portrait(layout);
+    }
+}
+
+fn portrait(layout: SpatialLayout) {
     let mut detector =
-        MobileNet::load(Path::new("fixtures/coral"), &[(31, "necktie")]).expect("model");
+        MobileNet::load_for_profile(Path::new("fixtures/coral"), &[(31, "necktie")], layout)
+            .expect("model");
     let (y, uv) = include_bytes!("../fixtures/coral/hopper.i420").split_at(90000);
     let (u, v) = uv.split_at(22500);
     let frame = I420::from_planes((300, 300), [y, u, v]).expect("portrait");
@@ -40,6 +47,36 @@ fn instrumented_portrait_preserves_reference_detections() {
         .expect("profile")
         .collect();
     reference(&rows);
+    // Repeat each plane horizontally. The right crop of a non-square frame
+    // puts the tie at camera x=.75, outside its crop-relative x=.50.
+    let twice = |plane: &[u8], width| {
+        plane
+            .chunks_exact(width)
+            .flat_map(|line| line.iter().chain(line))
+            .copied()
+            .collect::<Vec<_>>()
+    };
+    let (y, u, v) = (twice(y, 300), twice(u, 150), twice(v, 150));
+    let wide = I420::from_planes((600, 300), [&y, &u, &v]).expect("wide");
+    let masks: Masks = serde_json::from_str(
+        r#"{"right":{"object_label":"necktie","points":[[0.7,0],[0.8,0],[0.8,1],[0.7,1]]}}"#,
+    )
+    .expect("mask");
+    let projected: Vec<_> = detector
+        .detect(
+            &wide,
+            Rect {
+                left: 300,
+                right: 599,
+                ..area
+            },
+            &masks,
+        )
+        .expect("wide projection")
+        .collect();
+    assert_eq!(projected.len(), 1);
+    assert_eq!(projected[0].label, "person");
+    assert!((projected[0].bbox.edges()[0] - 0.5).abs() < 0.015);
 }
 
 fn reference(rows: &[Detection<'_>]) {
