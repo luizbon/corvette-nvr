@@ -15,6 +15,7 @@ fn profile_requires_one_pinned_model_and_never_prints_partial_results() {
             vec![cmd, "private-path", "more"],
             vec![cmd, "private-path"],
         ] {
+            let expects_usage = args.len() != 2;
             let (mut out, mut err) = (Vec::new(), Vec::new());
             assert_eq!(
                 run(args.into_iter().map(str::to_owned), &mut out, &mut err),
@@ -23,7 +24,14 @@ fn profile_requires_one_pinned_model_and_never_prints_partial_results() {
             assert!(out.is_empty());
             let error = String::from_utf8(err).expect("diagnostic");
             assert!(!error.contains("private-path"));
-            assert!(error.contains(cmd) || error.contains("model file unavailable"));
+            if expects_usage {
+                assert!(
+                    error.starts_with("Usage:") && error.contains(cmd),
+                    "{error}"
+                );
+            } else {
+                assert!(error.contains("model file unavailable"), "{error}");
+            }
         }
         let dir = tempfile::tempdir().expect("scratch");
         std::fs::write(dir.path().join("mobilenet.tflite"), b"not the pinned model")
