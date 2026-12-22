@@ -299,6 +299,14 @@ PR 12 isolates the #19 reload and weight-lifecycle requirement from general conf
   See the PR for exact gates, merge status and field checks. No MQTT, M2 or
   camera inventory changes; #129 tracks the separate Home Assistant rollout.
 
+- [#197](https://github.com/luizbon/corvette-nvr/pull/197) tracks [#195](https://github.com/luizbon/corvette-nvr/issues/195),
+  v0.1.3 backport of [#196](https://github.com/luizbon/corvette-nvr/pull/196)
+  for #184 (REQ-STR-005). Subscribe before PLAY succeeds and keep queued
+  keyframes on repeat PLAY. Test source withdrawal, replacement, TCP/UDP and
+  reconnect without importing M2 or its hold API. See the PR for exact-head
+  CRAP, mutation, deduplication, CI and merge status, and #195 for release
+  verification, field measurements and rollback.
+
 ## After M1
 
 - **M2:** Build CPU decode and deterministic replay first. Add Eco scheduling, luma motion, masks and zones, then crop batching, detector backends, tracking, lifecycle events and snapshots. Feed events into pre-capture and retention. Replay the same clip on legacy and accelerated paths; compare events and confirm recording continuity. Add performance and untrusted-input tests throughout.
