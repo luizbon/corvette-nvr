@@ -307,6 +307,13 @@ PR 12 isolates the #19 reload and weight-lifecycle requirement from general conf
   CRAP, mutation, deduplication, CI and merge status, and #195 for release
   verification, field measurements and rollback.
 
+- [#201](https://github.com/luizbon/corvette-nvr/pull/201) tracks [#198](https://github.com/luizbon/corvette-nvr/issues/198),
+  v0.1.4 backport of [#200](https://github.com/luizbon/corvette-nvr/pull/200)
+  (REQ-ING-001/004, REQ-STR-002). Resume at a random access picture after a
+  discarded H.264 unit. Loopback tests verify timed live fragments in one
+  epoch, EOF, timestamp validation and fatal NAL errors. See PR for exact-head
+  gates, CI and merge status and #198 for pilot validation and rollback.
+
 ## After M1
 
 - **M2:** Build CPU decode and deterministic replay first. Add Eco scheduling, luma motion, masks and zones, then crop batching, detector backends, tracking, lifecycle events and snapshots. Feed events into pre-capture and retention. Replay the same clip on legacy and accelerated paths; compare events and confirm recording continuity. Add performance and untrusted-input tests throughout.
