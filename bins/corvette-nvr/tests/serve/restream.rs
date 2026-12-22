@@ -1,5 +1,6 @@
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
+use std::cell::Cell;
 use std::net::{Ipv4Addr, SocketAddr};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -114,7 +115,13 @@ impl Viewer {
         setup
     }
     async fn frame(&mut self) -> Vec<u8> {
-        assert_eq!(self.socket.read_u16().await.expect("channel"), 0x2402);
+        assert_eq!(
+            self.socket
+                .read_u16()
+                .await
+                .expect("RTSP interleaved channel after PLAY"),
+            0x2402
+        );
         let mut payload = vec![0; self.socket.read_u16().await.expect("length") as usize];
         self.socket.read_exact(&mut payload).await.expect("RTP");
         payload
@@ -153,7 +160,13 @@ pub(super) async fn exercise_viewers(addr: SocketAddr) {
     }
 }
 
-async fn run(format: String, units: &'static [(u32, &str, bool)], record: bool) {
+async fn run(
+    format: String,
+    units: &'static [(u32, &str, bool)],
+    record: bool,
+    phase: &Cell<&'static str>,
+) {
+    phase.set("camera setup");
     let root = tempfile::tempdir().expect("root");
     let cfg = root.path().join("config.yml");
     let camera = listener().await;
@@ -197,6 +210,7 @@ cameras:
         frame += 1;
     };
     send(0).await;
+    phase.set("TCP and UDP PLAY");
     let setup = tokio::select! {
         ready = async {
             tokio::join!(tcp.play("door", &format, "RTP/AVP/TCP;unicast;interleaved=2-3"), udp.play("door", &format, &offer))
@@ -208,19 +222,21 @@ cameras:
     send(0).await;
     send(1).await;
     let mut last = None;
-    for _ in 0..2 {
+    let phases = [
+        ("TCP first IDR", "UDP first IDR"),
+        ("TCP delta", "UDP delta"),
+    ];
+    for (index, (tcp_phase, udp_phase)) in phases.into_iter().enumerate() {
+        phase.set(tcp_phase);
         let data = tcp.frame().await;
         let mut buf = [0; 1500];
+        phase.set(udp_phase);
         let (n, peer) = recv.recv_from(&mut buf).await.expect("udp packet");
         assert!(setup.contains(&format!("server_port={}-", peer.port())));
+        let picture = STANDARD.decode(units[index].1).expect("picture");
         for rtp in [&data[..], &buf[..n]] {
             assert_eq!(&rtp[..2], &[128, 224]);
-            assert_eq!(
-                &rtp[12..],
-                STANDARD
-                    .decode(units[usize::from(last.is_some())].1)
-                    .expect("picture")
-            );
+            assert_eq!(&rtp[12..], picture);
         }
         let seq = u16::from_be_bytes(data[2..4].try_into().expect("seq"));
         let pts = u32::from_be_bytes(data[4..8].try_into().expect("timestamp"));
@@ -230,6 +246,7 @@ cameras:
         }
         last = Some((seq, pts));
     }
+    phase.set("UDP keepalive and teardown");
     udp.request("GET_PARAMETER", "door", "", 200).await;
     udp.request("TEARDOWN", "door", "", 200).await;
     assert!(udp.socket.read_u8().await.is_err());
@@ -239,6 +256,7 @@ cameras:
             .is_err()
     );
     // A new upstream epoch needs new SDP. Do not leave a client on a dead queue.
+    phase.set("upstream disconnect and flush");
     drop(input);
     assert!(tcp.socket.read_u8().await.is_err());
     assert!(!server.stop(Signal::TERM, true).await.contains(PASSWORD));
@@ -253,12 +271,15 @@ cameras:
 // @REQ-STR-005
 #[tokio::test]
 async fn authenticated_clients_share_one_camera_over_tcp_and_udp() {
+    let codec = Cell::new("H264");
+    let phase = Cell::new("start");
     timeout(Duration::from_secs(8), async {
-        run(rtsp::h264(), rtsp::AVC, true).await;
-        run(rtsp::H265.to_owned(), rtsp::HEVC, false).await;
+        run(rtsp::h264(), rtsp::AVC, true, &phase).await;
+        codec.set("H265");
+        run(rtsp::H265.to_owned(), rtsp::HEVC, false, &phase).await;
     })
     .await
-    .expect("restream deadline");
+    .unwrap_or_else(|_| panic!("restream deadline: {} {}", codec.get(), phase.get()));
 }
 
 // @REQ-STR-005
