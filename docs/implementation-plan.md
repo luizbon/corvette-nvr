@@ -602,6 +602,15 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   deduplication, [CI](https://github.com/luizbon/corvette-nvr/pull/190/checks)
   and merge status. Close #189 only after recording the field decision.
 
+- [#196](https://github.com/luizbon/corvette-nvr/pull/196) tracks #184
+  (REQ-STR-005, #5). Reserve the bounded RTSP subscription before PLAY
+  succeeds. Verify the first keyframe, repeated PLAY and source replacement
+  with [control regressions](../crates/corvette-api/src/restream/control.rs)
+  and Linux TCP/UDP and privacy fixtures, with and without instrumentation.
+  See PR for exact-head CRAP, mutation, deduplication,
+  [CI](https://github.com/luizbon/corvette-nvr/pull/196/checks) and merge status.
+  Stable backport and release validation are separate in [#195](https://github.com/luizbon/corvette-nvr/issues/195).
+
 ## After M2
 
 - **M3:** Build on #26 with session hardening and auditing. Use tracked events for review aggregation, complete MQTT parity and add notifications. Add previews, exports, cases, media reconciliation, WebRTC and Birdseye. Verify Home Assistant contracts and that referenced recordings survive retention.

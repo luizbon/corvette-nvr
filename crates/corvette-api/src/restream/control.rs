@@ -102,7 +102,11 @@ struct Source {
 }
 impl Source {
     fn subscribe(epoch: &watch::Receiver<Option<Arc<PacketBus>>>) -> Option<PacketSubscription> {
-        epoch.borrow().as_ref()?.subscribe_video(8).ok()
+        let current = epoch.borrow();
+        if current.has_changed() {
+            return None; // A new upstream needs its own DESCRIBE.
+        }
+        current.as_ref()?.subscribe_video(8).ok()
     }
     async fn describe(mount: &Mount) -> Option<Self> {
         let lease = mount.privacy.acquire()?;
@@ -128,7 +132,7 @@ struct Session {
     source: Option<Source>,
     sender: Option<Sender>,
     token: String,
-    playing: bool,
+    playback: Option<PacketSubscription>,
     closed: bool,
 }
 const UNAVAILABLE: &str = "503 Service Unavailable";
@@ -178,7 +182,14 @@ impl Session {
             return Err("454 Session Not Found");
         }
         match req.method() {
-            Method::Play => self.playing = true,
+            Method::Play => {
+                // Reserve the queue before 200 OK: the first IDR can arrive immediately.
+                // A repeated PLAY must not discard packets already waiting for this client.
+                if self.playback.is_none() {
+                    let source = self.source.as_ref().ok_or(STATE)?;
+                    self.playback = Some(Source::subscribe(&source.epoch).ok_or(UNAVAILABLE)?);
+                }
+            }
             Method::GetParameter => (),
             Method::Teardown => self.closed = true,
             _ => return Err(STATE),
@@ -216,7 +227,7 @@ pub(super) async fn client(socket: TcpStream, peer: IpAddr, mounts: Arc<Mounts>)
         mounts,
         ..Session::default()
     };
-    while !session.closed && !session.playing {
+    while !session.closed && session.playback.is_none() {
         let read = timeout(DEADLINE, reader.request());
         let req = if let Some(source) = &session.source {
             tokio::select! {
@@ -237,9 +248,9 @@ pub(super) async fn client(socket: TcpStream, peer: IpAddr, mounts: Arc<Mounts>)
         video,
         lease,
     } = session.source.as_ref().ok_or(InvalidData)?.clone();
-    let sub = Source::subscribe(&epoch).ok_or(InvalidData)?;
     let mut started = false;
     while !session.closed {
+        let sub = session.playback.as_ref().ok_or(InvalidData)?;
         tokio::select! {
             biased;
             () = lease.revoked.cancelled() => break,
@@ -268,6 +279,96 @@ pub(super) async fn client(socket: TcpStream, peer: IpAddr, mounts: Arc<Mounts>)
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+    use crate::restream::Publisher;
+
+    fn command(method: &str, token: &str) -> Request {
+        let raw = format!(
+            "{method} rtsp://localhost/door RTSP/1.0\r\nCSeq: 1\r\nSession: {token}\r\n\r\n"
+        );
+        let (Message::Request(req), _) = Message::parse(raw.as_bytes()).expect("parse") else {
+            panic!("not a request")
+        };
+        req
+    }
+
+    fn prepared() -> (Session, Publisher, Arc<PacketBus>) {
+        use corvette_media::{MediaCodec, StreamDescriptor};
+        let root = tempfile::tempdir().expect("root");
+        let id = corvette_domain::CameraId::new("door").expect("camera");
+        let gate = crate::Privacy::load(root.path(), &id, true, false).expect("privacy");
+        let bus = Arc::new(PacketBus::new(id));
+        let (tx, epoch) = watch::channel(Some(bus.clone()));
+        let source = Source {
+            lease: gate.acquire().expect("admitted"),
+            epoch,
+            video: Arc::new(VideoStream {
+                parameters: None,
+                start_unix_us: 0,
+                descriptor: StreamDescriptor {
+                    codec: MediaCodec::H264,
+                    dimensions: None,
+                    clock_rate: 90_000,
+                    extradata: Default::default(),
+                },
+            }),
+        };
+        let session = Session {
+            source: Some(source),
+            token: "valid".into(),
+            sender: Some(Sender::new(Transport::Interleaved(2)).expect("sender")),
+            ..Session::default()
+        };
+        (session, Publisher(tx), bus)
+    }
+
+    // @REQ-STR-005
+    #[test]
+    fn play_acceptance_already_captures_the_first_keyframe() {
+        use corvette_media::{EncodedPacket, MediaCodec};
+        let (mut session, _publisher, bus) = prepared();
+        assert_eq!(
+            session.command(&command("PLAY", "wrong")),
+            Err("454 Session Not Found")
+        );
+        assert_eq!(session.command(&command("GET_PARAMETER", "valid")), Ok(()));
+        assert_eq!(bus.subscriber_count(), 0);
+        let play = command("PLAY", "valid");
+        assert_eq!(session.command(&play), Ok(()));
+        // The client can trigger the only IDR before the control task runs again.
+        let idr = Arc::new(EncodedPacket {
+            camera_id: bus.camera_id().clone(),
+            role: corvette_domain::StreamRole::Live,
+            codec: MediaCodec::H264,
+            video: Some(session.source.as_ref().expect("source").video.clone()),
+            pts_us: 0,
+            dts_us: 0,
+            is_keyframe: true,
+            payload: vec![0, 0, 0, 1, 0x65].into(),
+        });
+        assert_eq!(bus.publish(idr.clone()).delivered, 1);
+        assert_eq!(session.command(&play), Ok(()));
+        assert_eq!(bus.subscriber_count(), 1);
+        let queued = session
+            .playback
+            .as_ref()
+            .expect("playing")
+            .try_recv()
+            .expect("IDR");
+        assert!(Arc::ptr_eq(&queued, &idr));
+        drop(session);
+        assert_eq!(bus.subscriber_count(), 0);
+    }
+
+    // @REQ-STR-005
+    #[test]
+    fn play_cannot_attach_to_a_replacement_epoch_without_new_sdp() {
+        let (mut session, publisher, bus) = prepared();
+        let next = Arc::new(PacketBus::new(bus.camera_id().clone()));
+        publisher.set_source(Some(next.clone()));
+        assert_eq!(session.command(&command("PLAY", "valid")), Err(UNAVAILABLE));
+        assert_eq!((bus.subscriber_count(), next.subscriber_count()), (0, 0));
+    }
+
     // @REQ-STR-005
     #[tokio::test]
     async fn authorization_is_per_mount_even_with_two_valid_service_accounts() {

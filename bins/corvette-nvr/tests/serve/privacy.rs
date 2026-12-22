@@ -1,4 +1,5 @@
 use super::*;
+use std::cell::Cell;
 
 const HOLD: &str = "door/privacy";
 
@@ -87,12 +88,14 @@ async fn private_during_backoff_and_restart() {
 // @REQ-UI-009 @REQ-ING-006 @REQ-STR-005 @REQ-STR-002
 #[tokio::test]
 async fn hold_revokes_media_and_resumes_one_fresh_session() {
-    timeout(Duration::from_secs(15), exercise_hold())
+    let phase = Cell::new("camera and viewer setup");
+    timeout(Duration::from_secs(15), exercise_hold(&phase))
         .await
-        .expect("privacy deadline");
+        .unwrap_or_else(|_| panic!("privacy deadline: {}", phase.get()));
 }
 
-async fn exercise_hold() {
+async fn exercise_hold(phase: &Cell<&'static str>) {
+    use base64::{Engine, engine::general_purpose::STANDARD};
     use tokio::io::AsyncReadExt;
     let root = tempfile::tempdir().expect("root");
     let door = listener().await;
@@ -125,6 +128,7 @@ async fn exercise_hold() {
         .upgrade(&admin, ORIGIN, "/api/live/yard/mse")
         .await
         .expect("other");
+    phase.set("RTSP PLAY");
     let mut tcp = crate::restream::Viewer::connect(addr).await;
     let mut frame = 0;
     tokio::select! {
@@ -140,10 +144,14 @@ async fn exercise_hold() {
         .map(|&(n, data, end)| (frame + n, data, end))
         .collect();
     rtsp::send_units(&mut active, &units, frame as u16 + 1).await;
-    tcp.frame().await;
+    phase.set("RTSP first IDR before hold");
+    let packet = tcp.frame().await;
+    assert_eq!(&packet[12..], STANDARD.decode(rtsp::AVC[0].1).expect("IDR"));
+    phase.set("MSE and playlist before hold");
     binary_frame(&mut viewer, &[*b"ftyp", *b"moov"]).await;
     binary_frame(&mut viewer, &[*b"moof", *b"mdat"]).await;
     assert!(playlist(&mut api, &admin).await.contains("1.m4s"));
+    phase.set("hold and revoke");
     api.call("PUT", HOLD, &admin, 204).await;
     closed(&mut viewer).await;
     tcp.socket
@@ -162,10 +170,12 @@ async fn exercise_hold() {
         client.upgrade(&admin, ORIGIN, MSE).await,
         Err(503)
     ));
+    phase.set("sibling during hold");
     rtsp::send_units(&mut sibling, &rtsp::AVC[..3], 1).await;
     binary_frame(&mut other, &[*b"ftyp", *b"moov"]).await;
     binary_frame(&mut other, &[*b"moof", *b"mdat"]).await;
     no_attempt(&door, Duration::from_millis(100)).await;
+    phase.set("fresh generation after release");
     api.call("DELETE", HOLD, &admin, 204).await;
     let mut fresh = rtsp::open(&door, &rtsp::h264()).await.into_inner();
     api.call("DELETE", HOLD, &admin, 204).await;
