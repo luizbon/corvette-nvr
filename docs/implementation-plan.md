@@ -620,6 +620,14 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   and merge status. Alpha.18 is diagnostic only; keep #198 open for the
   [isolated trial](delivery.md#operator-boundary), fix and stable validation.
 
+- [#200](https://github.com/luizbon/corvette-nvr/pull/200) references
+  [#198](https://github.com/luizbon/corvette-nvr/issues/198) (REQ-ING-001/004, REQ-STR-002).
+  Discard the damaged H.264 unit and wait for a random-access picture on
+  the same session. Loopback RTSP tests cover repeated corruption, live
+  fragment continuity, EOF and backward PTS. See the PR for exact-head
+  CRAP, mutation, deduplication, [CI](https://github.com/luizbon/corvette-nvr/pull/200/checks)
+  and merge status. Gate alpha.19 for isolation, not stable promotion.
+
 ## After M2
 
 - **M3:** Build on #26 with session hardening and auditing. Use tracked events for review aggregation, complete MQTT parity and add notifications. Add previews, exports, cases, media reconciliation, WebRTC and Birdseye. Verify Home Assistant contracts and that referenced recordings survive retention.

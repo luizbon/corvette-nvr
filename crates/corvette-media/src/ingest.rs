@@ -152,7 +152,7 @@ pub async fn run_video_session(
     bus: &PacketBus,
     cancel: &CancellationToken,
 ) -> Result<IngestStats, MediaError> {
-    setup_video_stream(&mut session).await?;
+    let video_idx = setup_video_stream(&mut session).await?;
     if bus.wants_audio() {
         setup_audio(&mut session, bus).await?;
     }
@@ -160,8 +160,17 @@ pub async fn run_video_session(
     let mut stats = IngestStats::default();
     let mut video = VideoMapper::default();
     let max_bytes = effective_max_bytes(max_payload_bytes);
+    let mut recovering = false;
     while let Some(item) = next_or_cancel(&mut demuxed, cancel).await {
-        let packet = match item.map_err(|_| MediaError::Demux)? {
+        let item = match item {
+            Ok(item) => item,
+            Err(e) if discarded_avc_unit(demuxed.streams()[video_idx].encoding_name(), &e) => {
+                recovering = true;
+                continue;
+            }
+            Err(_) => return Err(MediaError::Demux),
+        };
+        let packet = match item {
             CodecItem::VideoFrame(frame) => video.packet(
                 &demuxed.streams()[frame.stream_id()],
                 frame,
@@ -186,9 +195,24 @@ pub async fn run_video_session(
             }
             _ => continue,
         };
+        // Still validate timestamps and track parameter changes while waiting.
+        // Neither audio nor dependent pictures can refresh the video watchdog.
+        if recovering {
+            if !matches!((&packet.video, packet.is_keyframe), (Some(_), true)) {
+                continue;
+            }
+            recovering = false;
+        }
         stats.publish(bus, packet);
     }
     Ok(stats)
+}
+
+// Retina 0.4.22 discards the in-progress H.264 access unit on a scanner
+// push error and permits another poll. Its public Error is opaque. Match
+// only this diagnostic, never log its context, and fail closed on changes.
+fn discarded_avc_unit(encoding: &str, error: &retina::Error) -> bool {
+    encoding == "h264" && error.to_string().starts_with("invalid sequence 00 00 00 ")
 }
 
 async fn next_or_cancel(
@@ -243,11 +267,12 @@ async fn describe_rtsp_session(
 
 async fn setup_video_stream(
     session: &mut Session<retina::client::Described>,
-) -> Result<(), MediaError> {
+) -> Result<usize, MediaError> {
     let Some(video_idx) = session.streams().iter().position(|s| s.media() == "video") else {
         return Err(MediaError::MalformedStream("no video track in SDP".into()));
     };
-    setup_track(session, video_idx).await
+    setup_track(session, video_idx).await?;
+    Ok(video_idx)
 }
 
 async fn setup_audio(

@@ -98,6 +98,79 @@ async fn rejects_corrupt_and_reordered_rtp_then_accepts_a_fresh_session() {
     assert!(recovered[0].is_keyframe);
 }
 
+// Non-IDR NAL containing 00 00 00 04.
+const BAD_SLICE: &str = "QZoAAAAE";
+
+// @REQ-ING-004 @REQ-ING-001 @REQ-STR-002
+#[tokio::test]
+async fn corrupt_avc_slice_waits_for_random_access_on_the_same_clock() {
+    // The next good P-frame may depend on the missing picture.
+    const UNITS: &[(u32, &str, bool)] = &[
+        rtsp::AVC[0],
+        (1, BAD_SLICE, true),
+        (2, rtsp::AVC[1].1, true),
+        (3, rtsp::AVC[0].1, true),
+        rtsp::AVC[5],
+        (6, BAD_SLICE, true),
+        (7, rtsp::AVC[0].1, true),
+    ];
+    let bus = PacketBus::new(CameraId::new("recovery").expect("camera"));
+    let sub = bus
+        .subscribe(16, BackpressurePolicy::DisconnectSlow)
+        .expect("subscribe");
+    let feed = corvette_media::live::Feed::default();
+    let mut reader = feed.subscribe();
+    let relay = tokio::spawn(feed.relay(bus.subscribe_live(false).expect("live")));
+    let stats = play(&bus, rtsp::h264(), UNITS, UNITS.len())
+        .await
+        .expect("same session");
+    let packets: Vec<_> = std::iter::from_fn(|| sub.try_recv()).collect();
+    assert_eq!(stats.packets_published, 4);
+    assert_eq!(
+        packets
+            .iter()
+            .map(|p| (p.pts_us, p.is_keyframe))
+            .collect::<Vec<_>>(),
+        [
+            (0, true),
+            (1_500_000, true),
+            (2_500_000, false),
+            (3_500_000, true)
+        ]
+    );
+    let window = tokio::time::timeout(
+        Duration::from_secs(2),
+        reader.wait_for(|w| w.retained().len() == 2),
+    )
+    .await
+    .expect("fragment deadline")
+    .expect("feed");
+    let segments = window.retained();
+    assert_eq!(segments[0].init.epoch, segments[1].init.epoch);
+    assert_eq!(segments[0].duration, Duration::from_millis(1500));
+    assert_eq!(segments[1].duration, Duration::from_secs(2));
+    relay.abort();
+}
+
+// @REQ-ING-004
+#[tokio::test]
+async fn corrupt_avc_slice_does_not_mask_backwards_time_or_publish_dependent_frames() {
+    let bus = PacketBus::new(CameraId::new("gap").expect("camera"));
+    const GAP: &[(u32, &str, bool)] = &[rtsp::AVC[2], (3, BAD_SLICE, true), rtsp::AVC[3]];
+    assert_eq!(
+        play(&bus, rtsp::h264(), GAP, GAP.len())
+            .await
+            .expect("EOF")
+            .packets_published,
+        1
+    );
+    const REORDER: &[(u32, &str, bool)] = &[rtsp::AVC[2], (3, BAD_SLICE, true), rtsp::AVC[1]];
+    assert_eq!(
+        play(&bus, rtsp::h264(), REORDER, REORDER.len()).await,
+        Err(MediaError::InvalidTimestamp)
+    );
+}
+
 fn new_recorder(packet: &EncodedPacket) -> (std::path::PathBuf, SegmentRecorder) {
     let first = packet.video.as_ref().expect("parameters");
     let root = std::env::temp_dir().join(format!(
