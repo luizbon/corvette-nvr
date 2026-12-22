@@ -161,7 +161,7 @@ pub async fn run_video_session(
     let mut video = VideoMapper::default();
     let max_bytes = effective_max_bytes(max_payload_bytes);
     while let Some(item) = next_or_cancel(&mut demuxed, cancel).await {
-        let packet = match item.map_err(|e| MediaError::IngestIo(e.to_string()))? {
+        let packet = match item.map_err(|_| MediaError::Demux)? {
             CodecItem::VideoFrame(frame) => video.packet(
                 &demuxed.streams()[frame.stream_id()],
                 frame,
@@ -341,7 +341,7 @@ fn video_stream(
 fn relative_us(timestamp: retina::Timestamp, origin: i64) -> Result<i64, MediaError> {
     let ticks = i128::from(timestamp.timestamp()) - i128::from(origin);
     crate::probe::ticks_to_us(ticks, timestamp.clock_rate().get())
-        .ok_or_else(|| MediaError::MalformedStream("video timestamp out of range".into()))
+        .ok_or(MediaError::InvalidTimestamp)
 }
 
 #[derive(Default)]
@@ -366,9 +366,7 @@ impl VideoMapper {
         // RTP carries presentation time, not a separate DTS. Only accept
         // decode-order streams until the muxer supports composition offsets.
         if pts_us < self.last_pts_us {
-            return Err(MediaError::MalformedStream(
-                "reordered video timestamps are unsupported".into(),
-            ));
+            return Err(MediaError::InvalidTimestamp);
         }
         self.last_pts_us = pts_us;
         validate_incoming_packet(video.descriptor.codec, frame.data(), max_bytes)?;
@@ -434,7 +432,10 @@ mod tests {
         let time = |ticks| retina::Timestamp::new(ticks, rate, 0).expect("timestamp");
         assert_eq!(relative_us(time(origin + 3003), origin), Ok(33_366));
         assert_eq!(relative_us(time(origin + 3003 * 30), origin), Ok(1_001_000));
-        assert!(relative_us(time(i64::MAX), origin).is_err());
+        assert_eq!(
+            relative_us(time(i64::MAX), origin),
+            Err(MediaError::InvalidTimestamp)
+        );
     }
 
     // @REQ-ING-001 @REQ-SEC-007

@@ -46,6 +46,12 @@ pub enum MediaError {
     /// Incoming packet was empty or exceeded configured payload size limits.
     #[error("invalid packet payload: {0}")]
     InvalidPacket(String),
+    /// An RTP timestamp cannot be represented in decode order.
+    #[error("invalid stream timestamp")]
+    InvalidTimestamp,
+    /// A playing session failed while reading or depacketizing the next item.
+    #[error("RTSP demux failed")]
+    Demux,
     /// Live RTSP session or I/O error.
     #[error("ingest i/o error: {0}")]
     IngestIo(String),

@@ -6,8 +6,8 @@ use corvette_api::restream::{Mounts, Publisher};
 use corvette_config::{CorvetteConfig, EffectiveCameraConfig};
 use corvette_domain::{CameraId, StreamRole};
 use corvette_media::{
-    MAX_PACKET_PAYLOAD_BYTES, PacketBus, PacketSubscription, RtspIngestConfig, StreamStatus,
-    StreamWatchdog, run_rtsp_ingest, validate_rtsp_endpoint,
+    IngestStats, MAX_PACKET_PAYLOAD_BYTES, MediaError, PacketBus, PacketSubscription,
+    RtspIngestConfig, StreamStatus, StreamWatchdog, run_rtsp_ingest, validate_rtsp_endpoint,
 };
 use corvette_runtime::{CameraWorker, FlushHook, RuntimeError, supervisor::BoxFuture};
 use std::collections::BTreeMap;
@@ -15,7 +15,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
-use tokio::task::JoinSet;
+use tokio::task::{JoinError, JoinSet};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -341,8 +341,34 @@ impl CameraWorker for Workers {
     }
 }
 
-fn stream_error() -> RuntimeError {
-    RuntimeError::WorkerFailed("recording input interrupted".into())
+type IngestResult = Result<IngestStats, MediaError>;
+
+fn input_error(reason: &'static str) -> RuntimeError {
+    RuntimeError::WorkerFailed(format!("input: {reason}"))
+}
+
+// Media errors can include credentials, request URLs or raw packet data. Only
+// static categories may cross the boundary to the supervisor's error log.
+fn media_failure(error: MediaError) -> RuntimeError {
+    input_error(match error {
+        MediaError::InvalidEndpoint(_) => "invalid endpoint",
+        MediaError::IngestIo(_) => "RTSP I/O",
+        MediaError::Demux => "RTSP demux",
+        MediaError::InvalidPacket(_) => "invalid packet",
+        MediaError::InvalidTimestamp => "invalid timestamp",
+        MediaError::InvalidDimensions(_) => "invalid dimensions",
+        MediaError::MalformedStream(_) => "invalid stream parameters",
+        MediaError::InvalidCapacity(_) => "invalid queue capacity",
+        MediaError::InvalidTimeout(_) => "invalid watchdog timeout",
+    })
+}
+
+fn ingest_exit(exit: Option<Result<IngestResult, JoinError>>) -> RuntimeError {
+    match exit {
+        Some(Ok(Ok(_))) => input_error("source EOF"),
+        Some(Ok(Err(error))) => media_failure(error),
+        Some(Err(_)) | None => input_error("ingest task failed"),
+    }
 }
 
 fn check_transition(
@@ -351,7 +377,7 @@ fn check_transition(
     if let Some(change) = change {
         tracing::info!(camera = %change.camera_id, status = ?change.current, "recording stream status");
         if change.current == StreamStatus::Offline {
-            return Err(stream_error());
+            return Err(input_error("watchdog expired"));
         }
     }
     Ok(())
@@ -392,18 +418,16 @@ impl Input {
             self.config.camera_id.clone(),
             revoked.clone(),
         ));
-        let sub = bus
-            .subscribe_video(self.capacity)
-            .map_err(|_| stream_error())?;
+        let sub = bus.subscribe_video(self.capacity).map_err(media_failure)?;
         let mut relay = JoinSet::new();
         if let Some(plan) = &self.decode {
-            let detect = bus.subscribe_decode().map_err(|_| stream_error())?;
+            let detect = bus.subscribe_decode().map_err(media_failure)?;
             relay.spawn(plan.clone().run(detect));
         }
         if let Some(feed) = &self.feed
             && self.config.role != StreamRole::Detect
         {
-            let live = bus.subscribe_live(self.audio).map_err(|_| stream_error())?;
+            let live = bus.subscribe_live(self.audio).map_err(media_failure)?;
             relay.spawn(feed.live.clone().relay(live));
         }
         if let Some(publisher) = &self.publisher {
@@ -415,7 +439,7 @@ impl Input {
         session.spawn(async move {
             tokio::select! {
                 biased;
-                () = stop.cancelled() => Ok(corvette_media::IngestStats::default()),
+                () = stop.cancelled() => Ok(IngestStats::default()),
                 result = ingest => result,
             }
         });
@@ -451,7 +475,10 @@ impl Input {
             .take(self.capacity)
             .collect();
         let count = packets.len() as u64;
-        let last_pts = packets.last().ok_or_else(stream_error)?.pts_us;
+        let last_pts = packets
+            .last()
+            .ok_or_else(|| input_error("empty batch"))?
+            .pts_us;
         if let Some(recording) = &self.recording {
             recording.write(packets).await?;
         }
@@ -460,7 +487,7 @@ impl Input {
 
     async fn pump(
         &self,
-        session: &mut JoinSet<Result<corvette_media::IngestStats, corvette_media::MediaError>>,
+        session: &mut JoinSet<IngestResult>,
         sub: &PacketSubscription,
         cancel: &CancellationToken,
         revoked: &CancellationToken,
@@ -472,7 +499,7 @@ impl Input {
             Duration::from_secs(10),
             Instant::now().into_std(),
         )
-        .map_err(|_| stream_error())?;
+        .map_err(media_failure)?;
         let mut check = tokio::time::interval(Duration::from_secs(1));
         let mut retention = tokio::time::interval(Duration::from_secs(60));
         loop {
@@ -480,9 +507,10 @@ impl Input {
                 biased;
                 () = revoked.cancelled() => return Ok(()),
                 () = cancel.cancelled() => return Ok(()),
-                _ = session.join_next() => return Err(stream_error()),
+                exit = session.join_next() => return Err(ingest_exit(exit)),
                 packet = sub.recv() => {
-                    let packet = packet.ok_or_else(stream_error)?;
+                    // The video queue only closes on DisconnectSlow eviction.
+                    let packet = packet.ok_or_else(|| input_error("video queue overflow"))?;
                     let now = Instant::now().into_std();
                     let (count, last_pts) = self.batch(packet, sub).await?;
                     let (snapshot, change) = health.record_batch(now, count, sub.dropped_count());
@@ -711,6 +739,113 @@ cameras:
         assert!(prepare(&cfg, dir.path()).is_err());
     }
 
+    // @REQ-ING-001 @REQ-ING-004 @REQ-ING-005
+    #[tokio::test(start_paused = true)]
+    async fn ingest_exits_are_distinct_and_never_include_source_details() {
+        let dir = tempfile::tempdir().expect("root");
+        let cameras =
+            prepare(&config("enabled: true, continuous_days: 1"), dir.path()).expect("prepare");
+        let id = CameraId::new("door").expect("camera");
+        let input = cameras.inputs[&id].as_ref().expect("input");
+        let bus = PacketBus::new(id);
+        let sub = bus.subscribe_video(1).expect("subscription");
+        let token = CancellationToken::new();
+        let secret = "rtsp://operator:secret@camera/private";
+        for (exit, reason) in [
+            (Ok(IngestStats::default()), "source EOF"),
+            (Err(MediaError::IngestIo(secret.into())), "RTSP I/O"),
+            (Err(MediaError::Demux), "RTSP demux"),
+            (Err(MediaError::InvalidTimestamp), "invalid timestamp"),
+            (
+                Err(MediaError::InvalidCapacity(secret.into())),
+                "invalid queue capacity",
+            ),
+            (
+                Err(MediaError::InvalidTimeout(secret.into())),
+                "invalid watchdog timeout",
+            ),
+            (
+                Err(MediaError::InvalidEndpoint(secret.into())),
+                "invalid endpoint",
+            ),
+            (
+                Err(MediaError::InvalidPacket(secret.into())),
+                "invalid packet",
+            ),
+            (
+                Err(MediaError::InvalidDimensions(secret.into())),
+                "invalid dimensions",
+            ),
+            (
+                Err(MediaError::MalformedStream(secret.into())),
+                "invalid stream parameters",
+            ),
+        ] {
+            let mut session = JoinSet::new();
+            session.spawn(async move { exit });
+            assert_eq!(
+                input.pump(&mut session, &sub, &token, &token).await,
+                Err(RuntimeError::WorkerFailed(format!("input: {reason}")))
+            );
+        }
+        let mut session = JoinSet::new();
+        session.spawn(std::future::pending());
+        session.abort_all();
+        assert_eq!(
+            input.pump(&mut session, &sub, &token, &token).await,
+            Err(RuntimeError::WorkerFailed(
+                "input: ingest task failed".into()
+            ))
+        );
+        token.cancel();
+        assert_eq!(
+            input
+                .pump(&mut session, &sub, &token, &CancellationToken::new())
+                .await,
+            Ok(())
+        );
+        assert_eq!(
+            input
+                .pump(&mut session, &sub, &CancellationToken::new(), &token)
+                .await,
+            Ok(())
+        );
+    }
+
+    // @REQ-ING-005
+    #[tokio::test(start_paused = true)]
+    async fn slow_video_queue_is_not_a_source_disconnect() {
+        let dir = tempfile::tempdir().expect("root");
+        let cameras =
+            prepare(&config("enabled: true, continuous_days: 1"), dir.path()).expect("prepare");
+        let id = CameraId::new("door").expect("camera");
+        let input = cameras.inputs[&id].as_ref().expect("input");
+        let bus = PacketBus::new(id.clone());
+        let sub = bus.subscribe_video(1).expect("subscription");
+        let packet = Arc::new(EncodedPacket {
+            camera_id: id,
+            role: StreamRole::Live,
+            codec: MediaCodec::H264,
+            video: None,
+            pts_us: 0,
+            dts_us: 0,
+            is_keyframe: false,
+            payload: vec![1].into(),
+        });
+        bus.publish(packet.clone());
+        assert_eq!(bus.publish(packet.clone()).disconnected_slow, 1);
+        assert_eq!(sub.try_recv(), Some(packet));
+        let mut session = JoinSet::new();
+        session.spawn(std::future::pending());
+        let token = CancellationToken::new();
+        assert_eq!(
+            input.pump(&mut session, &sub, &token, &token).await,
+            Err(RuntimeError::WorkerFailed(
+                "input: video queue overflow".into()
+            ))
+        );
+    }
+
     // @REQ-ING-005 @REQ-STR-001 @REQ-REC-002
     #[tokio::test(start_paused = true)]
     async fn drain_then_flush_queued_packets_and_reap_expired_media_during_stall() {
@@ -772,7 +907,10 @@ cameras:
         )
         .await
         .expect("watchdog deadline");
-        assert!(result.is_err());
+        assert_eq!(
+            result,
+            Err(RuntimeError::WorkerFailed("input: watchdog expired".into()))
+        );
         assert_eq!(start.elapsed(), Duration::from_secs(10));
         assert!(!file.exists());
         assert!(db.list_segments_for_camera(&id).expect("reaped").is_empty());

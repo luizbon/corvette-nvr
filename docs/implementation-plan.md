@@ -611,6 +611,15 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   [CI](https://github.com/luizbon/corvette-nvr/pull/196/checks) and merge status.
   Stable backport and release validation are separate in [#195](https://github.com/luizbon/corvette-nvr/issues/195).
 
+- [#199](https://github.com/luizbon/corvette-nvr/pull/199) references
+  [#198](https://github.com/luizbon/corvette-nvr/issues/198) (REQ-ING-001/004/005).
+  Distinguish ingest exits without exposing raw errors. Verify queue eviction,
+  EOF, cancellation and watchdog categories in the pipeline and corrupt RTP,
+  reordering and fresh-session recovery with loopback RTSP. See the PR for
+  exact-head CRAP, mutation, deduplication, [CI](https://github.com/luizbon/corvette-nvr/pull/199/checks)
+  and merge status. Alpha.18 is diagnostic only; keep #198 open for the
+  [isolated trial](delivery.md#operator-boundary), fix and stable validation.
+
 ## After M2
 
 - **M3:** Build on #26 with session hardening and auditing. Use tracked events for review aggregation, complete MQTT parity and add notifications. Add previews, exports, cases, media reconciliation, WebRTC and Birdseye. Verify Home Assistant contracts and that referenced recordings survive retention.

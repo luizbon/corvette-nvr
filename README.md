@@ -875,6 +875,13 @@ of silence or on broker loss, show the eligible tile. With no binding at all,
 just configure the camera normally. A stream failure displays **Stream down**
 while playback retries, not a privacy decision. No reload is needed.
 
+For recurring disconnects, check the supervisor’s `input:` reason. `source EOF`
+means the session ended; `RTSP I/O` covers connection and setup, and `RTSP demux`
+means reading the playing session failed. `invalid timestamp` indicates an
+out-of-range or reordered timestamp. `watchdog expired` means no video arrived
+before the deadline; `video queue overflow` means a local subscriber fell behind.
+None of these categories establish a privacy state. Do not post raw logs.
+
 #### Strict authorization (existing default)
 
 Omitting `advisory` or setting it to `false` keeps the original policy, as

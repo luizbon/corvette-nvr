@@ -56,10 +56,15 @@ Review new or changed external heads against their issues and prior feedback.
 Coordinate conflicts without modifying the contributor's branch. Track review
 outcomes on GitHub; keep watching the active implementation PR independently.
 
-## Last verified product checkpoint · after #188
+## Last verified product checkpoint · after #197
 
 - M1 recorder and Live shipped. M2 detection/tracking is in progress. The pilot
-  runs **v0.1.2** alongside Frigate. Alpha.14 confirmed H.264 VA-API on the
+  runs **v0.1.3** alongside Frigate ([#195](https://github.com/luizbon/corvette-nvr/issues/195)).
+  [#198](https://github.com/luizbon/corvette-nvr/issues/198) takes priority:
+  three incoming sessions cycle while the relay still reports video. Do not
+  infer privacy from a cut or equate this with the outgoing PLAY fix. Use
+  only a verified isolated preview for diagnostics before proposing a fix.
+- Alpha.14 confirmed H.264 VA-API on the
   fixture but no usable HEVC decode entrypoint for the tested relay (#178).
 - [Alpha.16 field evidence](https://github.com/luizbon/corvette-nvr/issues/186#issuecomment-7901935747)
   closed #186. The old host selected AVX2; six 512×19 matrix evaluations
