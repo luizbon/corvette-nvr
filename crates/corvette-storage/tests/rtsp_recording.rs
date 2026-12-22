@@ -7,8 +7,8 @@ use std::time::{Duration, SystemTime};
 
 use corvette_domain::{CameraId, StreamRole};
 use corvette_media::{
-    BackpressurePolicy, EncodedPacket, MediaCodec, PacketBus, VideoDimensions,
-    ingest::run_video_session,
+    BackpressurePolicy, EncodedPacket, IngestStats, MediaCodec, MediaError, PacketBus,
+    VideoDimensions, ingest::run_video_session,
 };
 use corvette_storage::{RecorderConfig, SegmentRecorder};
 use retina::client::{Session, SessionOptions};
@@ -27,6 +27,25 @@ async fn receive_format(
     format: String,
     units: &'static [(u32, &'static str, bool)],
 ) -> Vec<Arc<EncodedPacket>> {
+    let sub = bus
+        .subscribe(16, BackpressurePolicy::DisconnectSlow)
+        .expect("subscribe");
+    let stats = play(bus, format, units).await.expect("ingest");
+    let packets: Vec<_> = std::iter::from_fn(|| sub.try_recv()).collect();
+    assert_eq!(stats.packets_published, packets.len() as u64);
+    assert_eq!(packets.len(), units.iter().filter(|u| u.2).count());
+    assert_eq!(
+        stats.bytes_ingested,
+        packets.iter().map(|p| p.payload.len() as u64).sum::<u64>()
+    );
+    packets
+}
+
+async fn play(
+    bus: &PacketBus,
+    format: String,
+    units: &'static [(u32, &'static str, bool)],
+) -> Result<IngestStats, MediaError> {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind camera");
     let url = format!("rtsp://{}/video/", listener.local_addr().expect("address"));
     let server = tokio::spawn(async move {
@@ -36,9 +55,6 @@ async fn receive_format(
     let session = Session::describe(url.parse().expect("URL"), SessionOptions::default())
         .await
         .expect("describe");
-    let sub = bus
-        .subscribe(16, BackpressurePolicy::DisconnectSlow)
-        .expect("subscribe");
     let stats = run_video_session(
         session,
         StreamRole::Record,
@@ -46,17 +62,92 @@ async fn receive_format(
         bus,
         &CancellationToken::new(),
     )
-    .await
-    .expect("ingest");
+    .await;
     server.await.expect("camera");
+    stats
+}
+
+// @REQ-ING-001
+#[tokio::test]
+async fn forbidden_nal_header_still_ends_the_session() {
+    let bus = PacketBus::new(CameraId::new("forbidden").expect("camera"));
+    assert!(matches!(
+        play(&bus, rtsp::h264(), &[(0, "/w==", true)]).await,
+        Err(MediaError::IngestIo(_))
+    ));
+}
+
+// Non-IDR NAL containing 00 00 00 04.
+const BAD_SLICE: &str = "QZoAAAAE";
+
+// @REQ-ING-004 @REQ-ING-001 @REQ-STR-002
+#[tokio::test]
+async fn corrupt_avc_slice_waits_for_random_access_on_the_same_clock() {
+    // The next good P-frame may depend on the missing picture.
+    const UNITS: &[(u32, &str, bool)] = &[
+        rtsp::AVC[0],
+        (1, BAD_SLICE, true),
+        (2, rtsp::AVC[1].1, true),
+        (3, rtsp::AVC[0].1, true),
+        rtsp::AVC[5],
+        (6, BAD_SLICE, true),
+        (7, rtsp::AVC[0].1, true),
+    ];
+    let bus = PacketBus::new(CameraId::new("recovery").expect("camera"));
+    let sub = bus
+        .subscribe(16, BackpressurePolicy::DisconnectSlow)
+        .expect("subscribe");
+    let feed = corvette_media::live::Feed::default();
+    let mut reader = feed.subscribe();
+    let relay = tokio::spawn(feed.relay(bus.subscribe_live(false).expect("live")));
+    let stats = play(&bus, rtsp::h264(), UNITS).await.expect("same session");
     let packets: Vec<_> = std::iter::from_fn(|| sub.try_recv()).collect();
-    assert_eq!(stats.packets_published, packets.len() as u64);
-    assert_eq!(packets.len(), units.iter().filter(|u| u.2).count());
+    assert_eq!(stats.packets_published, 4);
     assert_eq!(
-        stats.bytes_ingested,
-        packets.iter().map(|p| p.payload.len() as u64).sum::<u64>()
+        packets
+            .iter()
+            .map(|p| (p.pts_us, p.is_keyframe))
+            .collect::<Vec<_>>(),
+        [
+            (0, true),
+            (1_500_000, true),
+            (2_500_000, false),
+            (3_500_000, true)
+        ]
     );
-    packets
+    let window = tokio::time::timeout(
+        Duration::from_secs(2),
+        reader.wait_for(|w| w.retained().len() == 2),
+    )
+    .await
+    .expect("fragment deadline")
+    .expect("feed");
+    let segments = window.retained();
+    assert_eq!(segments[0].init.epoch, segments[1].init.epoch);
+    assert_eq!(segments[0].duration, Duration::from_millis(1500));
+    assert_eq!(segments[1].duration, Duration::from_secs(2));
+    relay.abort();
+}
+
+// @REQ-ING-004
+#[tokio::test]
+async fn corrupt_avc_slice_does_not_mask_backwards_time_or_publish_dependent_frames() {
+    let bus = PacketBus::new(CameraId::new("gap").expect("camera"));
+    const GAP: &[(u32, &str, bool)] = &[rtsp::AVC[2], (3, BAD_SLICE, true), rtsp::AVC[3]];
+    assert_eq!(
+        play(&bus, rtsp::h264(), GAP)
+            .await
+            .expect("EOF")
+            .packets_published,
+        1
+    );
+    const REORDER: &[(u32, &str, bool)] = &[rtsp::AVC[2], (3, BAD_SLICE, true), rtsp::AVC[1]];
+    assert_eq!(
+        play(&bus, rtsp::h264(), REORDER).await,
+        Err(MediaError::MalformedStream(
+            "reordered video timestamps are unsupported".into()
+        ))
+    );
 }
 
 fn new_recorder(packet: &EncodedPacket) -> (std::path::PathBuf, SegmentRecorder) {
