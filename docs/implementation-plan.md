@@ -374,6 +374,12 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   available but #142 is not a pilot prerequisite. See the PR for gates, merge
   status and alpha.5 validation. #129 tracks real HA automation and enrollment.
 
+- [#194](https://github.com/luizbon/corvette-nvr/pull/194) tracks #147, a
+  test-only follow-up to #146. Isolate the [requirements scanner fixtures](../crates/corvette-reqcheck/src/scanner.rs)
+  from stale files and parallel runs. See the PR for exact-head CRAP, scanner
+  mutation, deduplication, [CI](https://github.com/luizbon/corvette-nvr/pull/194/checks)
+  and merge status. No runtime or pilot change.
+
 - [PR 17 / #152](https://github.com/luizbon/corvette-nvr/pull/152) tracks
   #47 (REQ-MOT-002, named masks and object filter policy) and #51 (REQ-DET-001,
   crop planning and per-camera batch queues). See the linked PR for exact-head

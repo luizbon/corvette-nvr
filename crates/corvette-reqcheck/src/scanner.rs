@@ -148,12 +148,9 @@ mod tests {
     }
 
     #[test]
-    fn detects_matrix_mismatch_and_unknown_test_tags() {
-        let temp = std::env::temp_dir().join(format!("corvette_reqcheck_{}", std::process::id()));
-        let crates_dir = temp.join("crates").join("demo");
-        fs::create_dir_all(&crates_dir).expect("create temp dir");
-
-        let matrix = temp.join("traceability-matrix.md");
+    fn detects_matrix_mismatches() {
+        let root = tempfile::tempdir().expect("matrix workspace");
+        let matrix = root.path().join("traceability-matrix.md");
         fs::write(&matrix, "| `REQ-FND-001` |").expect("write matrix");
 
         let expected = BTreeSet::from(["REQ-FND-001".to_owned(), "REQ-FND-002".to_owned()]);
@@ -168,29 +165,35 @@ mod tests {
             verify_matrix(&matrix, &expected),
             Err(ReqCheckError::MatrixMismatch(_))
         ));
+    }
 
-        let ignored_dir = temp.join("crates").join("target");
-        fs::create_dir_all(&ignored_dir).expect("create ignored target dir");
-        fs::write(
-            ignored_dir.join("ignored.rs"),
-            concat!("// @", "REQ-NOPE-999\n"),
-        )
-        .expect("write ignored target rs");
-        fs::write(
-            crates_dir.join("notes.md"),
-            concat!("// @", "REQ-NOPE-999\n"),
-        )
-        .expect("write ignored md");
-        let clean_tags = scan_workspace_tags(&temp, &expected).expect("ignored dirs/files skipped");
-        assert!(clean_tags.is_empty());
+    #[test]
+    fn scans_only_sources_in_its_own_workspace() {
+        const UNKNOWN: &str = concat!("// @", "REQ-NOPE-999\n");
+        let expected = BTreeSet::from(["REQ-FND-001".to_owned()]);
+        let stale = tempfile::tempdir().expect("sibling workspace");
+        let stale_crates = stale.path().join("crates");
+        fs::create_dir(&stale_crates).expect("sibling crates");
+        let invalid = stale_crates.join("lib.rs");
+        fs::write(&invalid, UNKNOWN).expect("stale source");
 
-        let test_rs = crates_dir.join("lib.rs");
-        fs::write(&test_rs, concat!("// @", "REQ-NOPE-999\n")).expect("write test rs");
-        assert!(matches!(
-            scan_workspace_tags(&temp, &expected),
-            Err(ReqCheckError::UnknownRequirementTag { .. })
-        ));
-
-        let _ = fs::remove_dir_all(&temp);
+        let root = tempfile::tempdir().expect("clean workspace");
+        let demo = root.path().join("crates/demo");
+        let ignored = demo.join("target");
+        fs::create_dir_all(&ignored).expect("ignored target");
+        fs::write(ignored.join("ignored.rs"), UNKNOWN).expect("ignored source");
+        fs::write(demo.join("notes.md"), UNKNOWN).expect("ignored notes");
+        fs::write(demo.join("lib.rs"), concat!("// @", "REQ-FND-001")).expect("valid source");
+        assert_eq!(
+            scan_workspace_tags(root.path(), &expected),
+            Ok(expected.clone())
+        );
+        assert_eq!(
+            scan_workspace_tags(stale.path(), &expected),
+            Err(ReqCheckError::UnknownRequirementTag {
+                tag: "REQ-NOPE-999".to_owned(),
+                file: invalid.display().to_string(),
+            })
+        );
     }
 }
