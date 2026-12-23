@@ -1,6 +1,7 @@
 //! Per-camera, per-admission analysis. No CPU work runs on the RTSP pump.
 #[cfg(unix)]
 pub(crate) mod live;
+use crate::recording::{Observation, Reporter};
 use corvette_api::DecodeStats;
 use corvette_config::EffectiveCameraConfig;
 use corvette_domain::{DecodeBackend, HardwareTier};
@@ -22,6 +23,7 @@ pub(crate) struct Plan {
     masks: Masks,
     #[cfg(unix)]
     pub(crate) model: Option<live::Model>,
+    pub(crate) reporter: Reporter,
     pub(crate) controls: Option<corvette_api::MqttCamera>,
     eco: bool,
     fps: u8,
@@ -41,6 +43,7 @@ impl Plan {
             masks: cam.masks.clone(),
             #[cfg(unix)]
             model: None,
+            reporter: Default::default(),
             controls: None,
             eco: tier == HardwareTier::EcoLegacy || cam.eco_keyframe_idle,
             fps: cam.detect_fps,
@@ -59,6 +62,7 @@ impl Plan {
             source: None,
             jobs: JoinSet::new(),
             detector: Detector::default().with_masks(self.masks.clone()),
+            reporter: self.reporter.clone(),
             controls: self.controls.clone(),
         }
     }
@@ -136,19 +140,26 @@ fn elapsed(start: Instant) -> u64 {
     (start.elapsed().as_micros() as u64).max(1)
 }
 
+struct Inference {
+    boxes: usize,
+    elapsed_us: u64,
+    pts_us: i64,
+}
+
 // Loss can occur while the decoder is running. Do not publish an old
 // completion just because it won the select before the next dequeue.
-fn complete(stats: &mut DecodeStats, dropped: u64, result: Option<(usize, u64)>) {
+fn complete(stats: &mut DecodeStats, dropped: u64, result: Option<Inference>) -> Option<Inference> {
     if dropped != stats.dropped {
-        return;
+        return None;
     }
-    if let Some((count, us)) = result {
+    if let Some(run) = &result {
         stats.inference_runs += 1;
-        stats.detections += count as u64;
-        stats.inference_us = us;
+        stats.detections += run.boxes as u64;
+        stats.inference_us = run.elapsed_us;
     } else {
         stats.inference_errors += 1;
     }
+    result
 }
 
 struct Crop {
@@ -162,7 +173,8 @@ struct Session {
     feedback: Feedback,
     previous: Option<Arc<Luma>>,
     source: Option<Arc<VideoStream>>,
-    jobs: JoinSet<Option<(usize, u64)>>,
+    jobs: JoinSet<Option<Inference>>,
+    reporter: Reporter,
     detector: Detector,
     controls: Option<corvette_api::MqttCamera>,
 }
@@ -183,7 +195,9 @@ impl Session {
             tokio::select! {
                 biased;
                 Some(result) = self.jobs.join_next(), if !self.jobs.is_empty() => {
-                    complete(stats, sub.dropped_count(), result.ok().flatten());
+                    if let Some(run) = complete(stats, sub.dropped_count(), result.ok().flatten()) {
+                        self.reporter.report(self.source.as_ref(), run.pts_us, Observation::Boxes(run.boxes));
+                    }
                     tx.send_replace(*stats);
                 }
                 packet = sub.recv_with_loss() => return packet,
@@ -257,6 +271,11 @@ impl Session {
                     if !boxes.is_empty() {
                         self.feedback.schedule.motion(frame.pts_us);
                         stats.motion += 1;
+                        self.reporter.report(
+                            self.source.as_ref(),
+                            frame.pts_us,
+                            Observation::Motion,
+                        );
                     }
                     let regions =
                         self.feedback
@@ -345,10 +364,17 @@ mod tests {
     #[test]
     fn completions_are_cumulative_until_a_gap_invalidates_the_worker() {
         let mut stats = DecodeStats::default();
-        for result in [Some((2, 123)), None, Some((3, 456))] {
+        let run = |boxes, elapsed_us| {
+            Some(super::Inference {
+                boxes,
+                elapsed_us,
+                pts_us: 42,
+            })
+        };
+        for result in [run(2, 123), None, run(3, 456)] {
             super::complete(&mut stats, 0, result);
         }
-        super::complete(&mut stats, 1, Some((99, 789)));
+        assert!(super::complete(&mut stats, 1, run(99, 789)).is_none());
         super::complete(&mut stats, 1, None);
         assert_eq!(
             (
@@ -401,7 +427,7 @@ mod tests {
             source: None,
             jobs: JoinSet::new(),
             detector: Detector::default(),
-
+            reporter: Default::default(),
             controls: None,
         };
         let mut stats = DecodeStats::default();

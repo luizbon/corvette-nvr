@@ -678,3 +678,46 @@ fn pins_only_overlapping_gops_including_late_commits_until_expiry()
     assert!(db.events(&grants, 100, 140 + 86400)?.is_empty());
     Ok(())
 }
+
+// @REQ-REC-002
+#[test]
+fn late_analysis_is_monotone_camera_scoped_and_never_recreates_expired_rows() {
+    let db = StorageDb::open_in_memory().expect("db");
+    let cam = CameraId::new("front").expect("camera");
+    let mut row = NewRecordingSegment {
+        camera_id: cam.clone(),
+        relative_path: "front/test.mp4".into(),
+        start_time_s: 0,
+        end_time_s: 1,
+        motion_count: 2,
+        object_count: 0,
+        has_alert: true,
+        has_detection: false,
+        protected: true,
+        segment_size_bytes: 1,
+    };
+    db.insert_segments_batch(std::slice::from_ref(&row))
+        .expect("insert");
+    row.protected = false;
+    row.has_alert = false;
+    row.motion_count = 1;
+    row.object_count = 3;
+    row.has_detection = true;
+    db.enrich_recording(&row).expect("late");
+    db.enrich_recording(&row).expect("retry");
+    row.object_count = 0;
+    row.has_detection = false;
+    db.enrich_recording(&row).expect("older");
+    row.camera_id = CameraId::new("other").expect("camera");
+    row.motion_count = 99;
+    db.enrich_recording(&row).expect("wrong camera");
+    let rows = db.list_segments_for_camera(&cam).expect("rows");
+    assert_eq!(rows.len(), 1);
+    let saved = &rows[0];
+    assert_eq!((saved.motion_count, saved.object_count), (2, 3));
+    assert!(saved.protected && saved.has_alert && saved.has_detection);
+    row.camera_id = cam.clone();
+    db.delete_segments_by_ids(&[saved.id]).expect("remove");
+    db.enrich_recording(&row).expect("reaped");
+    assert!(db.list_segments_for_camera(&cam).expect("gone").is_empty());
+}

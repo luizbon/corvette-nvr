@@ -51,6 +51,9 @@ impl Default for SegmentLimits {
     }
 }
 
+/// Stream generation and inclusive first/last recorded sample PTS, in microseconds.
+pub type SampleSpan = (std::sync::Weak<VideoStream>, std::ops::RangeInclusive<i64>);
+
 /// Keyframe-aligned fMP4 recorder. On I/O failure retry the same operation.
 pub struct SegmentRecorder {
     cfg: RecorderConfig,
@@ -142,6 +145,16 @@ impl SegmentRecorder {
             self.limits.max_bytes,
         )?;
         Ok(())
+    }
+
+    /// Exact first and last included RTSP sample, before the next push or flush.
+    /// Persisted second-rounded bounds can overlap across adjacent segments.
+    pub fn sample_span(&self) -> Option<SampleSpan> {
+        self.samples.first()?;
+        Some((
+            Arc::downgrade(self.video.as_ref()?),
+            self.start_us..=self.last_us,
+        ))
     }
 
     /// At a hard limit, finish the decodable prefix and wait for a new keyframe.

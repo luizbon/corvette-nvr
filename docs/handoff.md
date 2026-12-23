@@ -56,18 +56,16 @@ Review new or changed external heads against their issues and prior feedback.
 Coordinate conflicts without modifying the contributor's branch. Track review
 outcomes on GitHub; keep watching the active implementation PR independently.
 
-## Last verified product checkpoint · after #199
+## Last verified product checkpoint · after #201
 
 - M1 recorder and Live shipped. M2 detection/tracking is in progress. The pilot
-  runs **v0.1.3** alongside Frigate ([#195](https://github.com/luizbon/corvette-nvr/issues/195)).
-  [#198](https://github.com/luizbon/corvette-nvr/issues/198) takes priority:
-  three incoming sessions cycle while the relay still reports video. Do not
-  infer privacy from a cut or equate this with the outgoing PLAY fix.
-  [Alpha.18 isolation](https://github.com/luizbon/corvette-nvr/issues/198#issuecomment-7969451998)
-  reproduced three demux exits. A separate timing sample found malformed
-  non-IDR H.264 units at the same cadence. Validate the candidate fix on a
-  verified isolated release, including sustained authenticated playback and
-  cut/recovery. Backport only after verification; keep #198 open meanwhile.
+  runs **v0.1.4** alongside Frigate. [#198](https://github.com/luizbon/corvette-nvr/issues/198)
+  closed after the isolated alpha.19 trial and stable #201 backport of #200.
+  See the final issue comment for deployment evidence and rollback.
+- [#191](https://github.com/luizbon/corvette-nvr/issues/191) targets activity
+  retention. Verify [shared inputs](../README.md#activity-retention-on-shared-streams)
+  separately from independent detect clocks. Do not raise the live retention
+  policy, enable pilot analysis or force a live reaper for a comparison.
 - Alpha.14 confirmed H.264 VA-API on the
   fixture but no usable HEVC decode entrypoint for the tested relay (#178).
 - [Alpha.16 field evidence](https://github.com/luizbon/corvette-nvr/issues/186#issuecomment-7901935747)

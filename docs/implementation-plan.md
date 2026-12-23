@@ -628,6 +628,17 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   CRAP, mutation, deduplication, [CI](https://github.com/luizbon/corvette-nvr/pull/200/checks)
   and merge status. Gate alpha.19 for isolation, not stable promotion.
 
+- [#201](https://github.com/luizbon/corvette-nvr/pull/201) merged the verified
+  #200 fix on `release/0.1` at `a692608`. [#198](https://github.com/luizbon/corvette-nvr/issues/198)
+  closed after stable v0.1.4 validation. See PR and issue for gates and rollout.
+- [#202](https://github.com/luizbon/corvette-nvr/pull/202) references
+  [#191](https://github.com/luizbon/corvette-nvr/issues/191) (REQ-REC-001/002).
+  Link shared-source motion and box counts to the recorded generation and
+  sample span. Verify persisted tiers in the MobileNet and 1080p serve fixtures,
+  late updates, isolation and bounded queues. See PR for exact-head CRAP,
+  mutation, deduplication, [CI](https://github.com/luizbon/corvette-nvr/pull/202/checks)
+  and merge outcome. Separate detect clocks and field comparison remain open.
+
 ## After M2
 
 - **M3:** Build on #26 with session hardening and auditing. Use tracked events for review aggregation, complete MQTT parity and add notifications. Add previews, exports, cases, media reconciliation, WebRTC and Birdseye. Verify Home Assistant contracts and that referenced recordings survive retention.

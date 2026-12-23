@@ -73,6 +73,21 @@ shared `index.sqlite` there. Unprotected footage expires by policy; on Unix,
 free space below 256 MiB also triggers emergency cleanup towards 512 MiB free.
 Stop with Ctrl-C or SIGTERM on Unix. A timed-out or failed flush exits nonzero.
 
+### Activity retention on shared streams
+
+With `decode: true` and `record` and `detect` on the **same URL**, new segments
+with motion use at least `motion_days` (default 7). With MobileNet enabled,
+nonempty detector results also apply `detections_days` (default 14). Each
+segment keeps the longest applicable period, including `continuous_days`.
+`object_count` counts boxes, not unique tracks. This does not generate alerts.
+Check disk capacity before enabling analysis; emergency cleanup still applies.
+
+Separate detect URLs have independent clocks and do not extend retention yet.
+The recorder does not wait for analysis: late results can update the last 128
+segments of the active session. Skipped, cancelled or dropped analysis and
+recovery of unindexed files can leave only continuous coverage. There is no
+backfill. Set `continuous_days` for the minimum history you need.
+
 ## Optional CPU decoding
 
 Set `decode: true` on an enabled camera and assign `detect` to exactly one

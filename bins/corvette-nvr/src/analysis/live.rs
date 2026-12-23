@@ -1,5 +1,5 @@
 //! One CPU model shared across cameras. Reserve it before handing off any planes.
-use super::{Arc, Crop, DecodeStats, JoinSet, Masks, elapsed};
+use super::{Arc, Crop, DecodeStats, Inference, JoinSet, Masks, elapsed};
 use corvette_inference::{I420, ModelError, legacy::MobileNet};
 use corvette_tracking::Rect;
 use std::{path::Path, time::Instant};
@@ -28,7 +28,7 @@ pub(crate) fn load(base: &Path) -> Result<Model, &'static str> {
 impl Worker {
     pub(super) fn submit(
         &self,
-        jobs: &mut JoinSet<Option<(usize, u64)>>,
+        jobs: &mut JoinSet<Option<Inference>>,
         crop: Crop,
         masks: &Masks,
         stats: &mut DecodeStats,
@@ -45,7 +45,11 @@ impl Worker {
             let picture =
                 I420::from_planes((frame.stride, frame.height), [&frame.y, &u, &v]).ok()?;
             let boxes = count(&picture, crop.area, &masks).ok()?;
-            Some((boxes, elapsed(start)))
+            Some(Inference {
+                boxes,
+                elapsed_us: elapsed(start),
+                pts_us: frame.pts_us,
+            })
         });
     }
 }

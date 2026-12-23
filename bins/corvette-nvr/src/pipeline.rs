@@ -271,6 +271,10 @@ impl Cameras {
                             cam.id.clone(),
                             &cam.record,
                             &cfg.storage,
+                            // A separate detect URL has its own media clock and bus.
+                            decode
+                                .as_mut()
+                                .map(|plan| plan.reporter.subscribe(cfg.storage.queue_packets)),
                         )
                     })
                     .transpose()

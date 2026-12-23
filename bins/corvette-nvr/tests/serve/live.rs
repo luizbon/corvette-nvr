@@ -454,7 +454,35 @@ async fn assert_recorded_unit(root: &std::path::Path, encoded: &str) {
     assert!(media.windows(unit.len()).any(|w| w == unit));
 }
 
-// @REQ-DET-003 @REQ-DET-001 @REQ-ING-006 @REQ-REC-001
+fn recorded_tiers(root: &std::path::Path) -> Vec<(u32, u32, bool, bool, u16)> {
+    use corvette_storage::{RetentionConfig, effective_retention_days};
+    let db = StorageDb::open(&root.join("recordings/index.sqlite")).expect("index");
+    let policy = RetentionConfig {
+        continuous_days: 1,
+        motion_days: 7,
+        detections_days: 14,
+        alerts_days: 30,
+        emergency_free_min_bytes: 0,
+        emergency_high_water_bytes: 0,
+    };
+    db.list_segments_for_camera(&CameraId::new("door").expect("camera"))
+        .expect("rows")
+        .iter()
+        .map(|s| {
+            (
+                s.motion_count,
+                s.object_count,
+                s.has_detection,
+                s.has_alert,
+                effective_retention_days(s, &policy),
+            )
+        })
+        .collect()
+}
+
+const QUIET: (u32, u32, bool, bool, u16) = (0, 0, false, false, 1);
+
+// @REQ-DET-003 @REQ-DET-001 @REQ-ING-006 @REQ-REC-001 @REQ-REC-002
 #[tokio::test]
 async fn mobilenet_runs_on_shared_rtsp_without_changing_recording() {
     timeout(Duration::from_secs(90), async {
@@ -541,12 +569,16 @@ async fn mobilenet_runs_on_shared_rtsp_without_changing_recording() {
         assert_eq!(stats["cameras"]["door"]["decode_backend"], "none");
         assert_eq!(stats["cameras"]["door"]["decode_fallback"], false);
         server.stop(Signal::TERM, true).await;
+        let tiers = recorded_tiers(root.path());
+        assert_eq!(tiers[0], (1, 2, true, false, 14));
+        assert!(tiers.len() >= 2);
+        assert!(tiers[1..].iter().all(|tier| *tier == QUIET), "{tiers:?}");
     })
     .await
     .expect("inference deadline");
 }
 
-// @REQ-ING-002 @REQ-ING-003 @REQ-REC-001 @REQ-MOT-001
+// @REQ-ING-002 @REQ-ING-003 @REQ-REC-001 @REQ-MOT-001 @REQ-REC-002
 #[tokio::test]
 async fn hd_1080p_inter_frame_separates_decode_motion_skips_and_recording() {
     timeout(Duration::from_secs(30), async {
@@ -680,6 +712,7 @@ async fn hd_1080p_inter_frame_separates_decode_motion_skips_and_recording() {
             assert_eq!(door[key], 0, "{key}: {door}");
         }
         server.stop(Signal::TERM, true).await;
+        assert_eq!(recorded_tiers(root.path()), [QUIET, (1,0,false,false,7)]);
     })
     .await
     .expect("1080p inter-frame deadline");

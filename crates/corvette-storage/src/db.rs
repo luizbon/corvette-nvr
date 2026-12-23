@@ -175,6 +175,25 @@ impl StorageDb {
         Ok(inserted)
     }
 
+    /// Merge late analysis for one published file. Never insert, downgrade,
+    /// or modify alert and protection decisions made by other writers.
+    pub fn enrich_recording(&self, row: &NewRecordingSegment) -> Result<(), StorageError> {
+        self.connection()
+            .prepare_cached(
+                "UPDATE recording_segments SET motion_count = max(motion_count, ?1),
+             object_count = max(object_count, ?2), has_detection = max(has_detection, ?3)
+             WHERE camera_id = ?4 AND relative_path = ?5",
+            )?
+            .execute(params![
+                row.motion_count,
+                row.object_count,
+                row.has_detection,
+                row.camera_id.as_str(),
+                row.relative_path
+            ])?;
+        Ok(())
+    }
+
     /// Recent timeline for the API. Keep paths and internal row IDs out of the result.
     pub fn recent_recordings(&self, camera: &CameraId) -> Result<Vec<(i64, i64)>, StorageError> {
         let conn = self.connection();

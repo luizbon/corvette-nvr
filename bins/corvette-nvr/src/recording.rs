@@ -1,4 +1,6 @@
 //! Synchronous recording operations, always called at startup or on blocking workers.
+mod activity;
+pub(crate) use activity::{Activity, Observation, Reporter};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -88,6 +90,7 @@ struct Writer {
     segment_us: i64,
     recorder: Option<SegmentRecorder>,
     pending: Vec<NewRecordingSegment>,
+    activity: Option<Activity>,
 }
 
 impl Writer {
@@ -129,7 +132,32 @@ impl Writer {
                 })?)
             }
         };
-        self.pending.extend(recorder.push_packet(packet)?);
+        Self::capture(
+            &mut self.activity,
+            &mut self.pending,
+            recorder,
+            |recorder| recorder.push_packet(packet),
+        )
+    }
+
+    // Rotation (including a change of stream parameters) can replace the open
+    // samples, so take the same pre-operation snapshot for push and final flush.
+    fn capture(
+        activity: &mut Option<Activity>,
+        pending: &mut Vec<NewRecordingSegment>,
+        recorder: &mut SegmentRecorder,
+        op: impl FnOnce(&mut SegmentRecorder) -> Result<Option<NewRecordingSegment>, StorageError>,
+    ) -> Result<(), StorageError> {
+        let span = activity.as_ref().and_then(|_| recorder.sample_span());
+        let Some(mut row) = op(recorder)? else {
+            return Ok(());
+        };
+        if let Some(activity) = activity {
+            let span =
+                span.ok_or_else(|| StorageError::InvalidConfig("missing recording span".into()))?;
+            row = activity.close(span, row);
+        }
+        pending.push(row);
         Ok(())
     }
 
@@ -138,15 +166,27 @@ impl Writer {
             .db
             .commit_recordings(&self.archive.root, &self.pending)?;
         self.pending.clear();
+        if let Some(activity) = &mut self.activity {
+            activity.persist(&self.archive.db)?;
+        }
         Ok(())
     }
 
     fn finish(&mut self) -> Result<(), StorageError> {
         if let Some(recorder) = &mut self.recorder {
-            self.pending.extend(recorder.flush()?);
+            Self::capture(
+                &mut self.activity,
+                &mut self.pending,
+                recorder,
+                SegmentRecorder::flush,
+            )?;
             self.recorder = None;
         }
-        self.commit()
+        self.commit()?;
+        if let Some(activity) = &mut self.activity {
+            activity.reset();
+        }
+        Ok(())
     }
 }
 
@@ -161,9 +201,11 @@ impl Recording {
         camera: CameraId,
         policy: &RecordDefaults,
         config: &StorageConfig,
+        activity: Option<Activity>,
     ) -> Result<Self, StorageError> {
         archive.db.recover_recordings(&archive.root, &camera)?;
         let writer = Writer {
+            activity,
             archive,
             camera,
             policy: retention(policy),
