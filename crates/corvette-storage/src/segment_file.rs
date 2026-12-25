@@ -45,6 +45,21 @@ fn metadata(
     }
 }
 
+/// Stage either media type under the same crash-recovery naming convention.
+pub(crate) fn stage(
+    dir: &Path,
+    write: impl FnOnce(&mut tempfile::NamedTempFile) -> io::Result<()>,
+) -> io::Result<tempfile::NamedTempFile> {
+    let mut temp = tempfile::Builder::new()
+        .prefix(PREFIX)
+        .rand_bytes(TOKEN_LEN)
+        .suffix(".part")
+        .tempfile_in(dir)?;
+    write(&mut temp)?;
+    temp.as_file().sync_all()?;
+    Ok(temp)
+}
+
 pub(crate) fn publish(
     root: &Path,
     camera: &CameraId,
@@ -53,13 +68,7 @@ pub(crate) fn publish(
     write: impl FnOnce(&mut tempfile::NamedTempFile) -> io::Result<()>,
 ) -> Result<NewRecordingSegment, StorageError> {
     let dir = camera_dir(root, camera)?;
-    let mut temp = tempfile::Builder::new()
-        .prefix(PREFIX)
-        .rand_bytes(TOKEN_LEN)
-        .suffix(".part")
-        .tempfile_in(dir)?;
-    write(&mut temp)?;
-    temp.as_file().sync_all()?;
+    let temp = stage(&dir, write)?;
     let token = partial_token(temp.path().file_name().unwrap_or_default())
         .ok_or_else(|| io::Error::other("invalid temporary name"))?;
     let seg = metadata(camera, start, end, temp.as_file().metadata()?.len(), token);

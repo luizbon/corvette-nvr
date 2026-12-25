@@ -9,6 +9,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+image-webp.workspace = true
 bytes = { workspace = true }
 corvette-domain = { workspace = true }
 corvette-media = { workspace = true }

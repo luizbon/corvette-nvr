@@ -701,6 +701,16 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   exact-head gates, merge and `v0.2.0-alpha.20` preview evidence. No automatic
   identity recognition, pilot detection enablement or Frigate replacement.
 
+- [PR #208: Clean WebP snapshot storage](https://github.com/luizbon/corvette-nvr/pull/208)
+  references [#65](https://github.com/luizbon/corvette-nvr/issues/65) (`REQ-REC-004`).
+  [Storage tests](../crates/corvette-storage/tests/snapshot.rs) exercise best-frame
+  selection, exact lossless pixels, lossy encoding, file isolation and recovery.
+  See the PR for exact-head gates, deduplication, [CI](https://github.com/luizbon/corvette-nvr/pull/208/checks)
+  and merge status. No standalone release: the library is not wired into `serve`.
+  Live capture, retention, indexed metadata and the authorised, bounded JPEG
+  renderer remain open. [Alpha.20 field validation](https://github.com/luizbon/corvette-nvr/issues/60#issuecomment-8079363160)
+  completed #60 after #207; stable stays on v0.1.4.
+
 ## After M2
 
 - **M3:** Build on #26 with session hardening and auditing. Use tracked events for review aggregation, complete MQTT parity and add notifications. Add previews, exports, cases, media reconciliation, WebRTC and Birdseye. Verify Home Assistant contracts and that referenced recordings survive retention.

@@ -328,6 +328,22 @@ Persistence does not depend on HTTPS or the catalog allowlist. There is no HTTP
 timeline route. An administrator can [label an active object](#live-object-sub-labels).
 Automatic enrichment and sustained field qualification are separate.
 
+#### Clean snapshots (storage library only)
+
+`corvette_storage::snapshot::BestSnapshot` selects one clean, tightly packed
+RGB8 frame per object. The highest score wins; ties keep the first observation.
+The caller can share an `Arc<[u8]>` across tracks. Each candidate is limited to
+4,096 pixels per side and 2,073,600 pixels total. Only allocate a selector for
+an enabled event. The caller must separately bound total outstanding work.
+
+Call `publish` on a blocking worker at finalization. It returns the winning
+frame time, score and box for indexing. An empty selection writes nothing.
+Quality 1–99 uses lossy WebP and 100 is lossless. Only the unannotated
+`<camera>/<camera>-<id>-clean.webp` is published under the recording root;
+a pre-existing file is never overwritten. There is no JPEG or metadata sidecar.
+This library does **not** yet enable snapshot capture in `serve`, persist the
+returned metadata, expire images or serve `/api/events/<id>/snapshot.jpg`.
+
 #### INT8 color crops
 
 On Unix, `CpuDecoder::push_picture` returns the same visible luma and, for
