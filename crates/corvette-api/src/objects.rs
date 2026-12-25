@@ -181,7 +181,7 @@ mod tests {
         };
         let db = Arc::new(StorageDb::open_in_memory().expect("db"));
         let old_gate = Privacy::load(root.path(), &id, true, false).expect("old policy");
-        let old_lease = old_gate.admitted().await;
+        let old_lease = old_gate.acquire().expect("ready on load");
         let (entered_tx, entered_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let old_writer = ObjectWriter::new(old_lease.clone(), db.clone(), None)
@@ -201,7 +201,7 @@ mod tests {
         old_lease.revoked.cancel();
 
         let new_gate = Privacy::load(root.path(), &id, true, false).expect("new policy");
-        let new_lease = new_gate.admitted().await;
+        let new_lease = new_gate.acquire().expect("ready on load");
         let new_writer = ObjectWriter::new(new_lease, db.clone(), None);
         let mut new_events = new_gate.objects.subscribe();
         new_writer

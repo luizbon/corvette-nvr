@@ -107,16 +107,16 @@ mod tests {
         CameraId::new("door").expect("id")
     }
 
-    async fn writer(db: Arc<StorageDb>) -> ObjectWriter {
+    fn writer(db: Arc<StorageDb>) -> ObjectWriter {
         let root = tempfile::tempdir().expect("root");
         let gate = Privacy::load(root.path(), &camera(), true, false).expect("policy");
-        ObjectWriter::new(gate.admitted().await, db, None)
+        ObjectWriter::new(gate.acquire().expect("ready on load"), db, None)
     }
 
     // @REQ-TRK-004
     #[tokio::test]
     async fn overload_and_reconnect_do_not_replay_commands() {
-        let writer = writer(Arc::new(StorageDb::open_in_memory().expect("db"))).await;
+        let writer = writer(Arc::new(StorageDb::open_in_memory().expect("db")));
         let queue = &writer.lease.attributes;
         let send = || submit(queue, camera(), "parcel".into());
         let old = writer.attribute_inbox();
@@ -139,7 +139,7 @@ mod tests {
     #[tokio::test]
     async fn only_committed_edits_change_the_active_person_before_departure() {
         let db = Arc::new(StorageDb::open_in_memory().expect("db"));
-        let active = writer(db.clone()).await;
+        let active = writer(db.clone());
         let mut inbox = active.attribute_inbox();
         let mut tracker = Tracker::configured(
             1,
@@ -167,7 +167,7 @@ mod tests {
             || submit(&active.lease.attributes, id.clone(), "courier".into()).expect("queue");
         drop(send());
         active.apply_attribute(inbox.try_recv().expect("cancelled"), &mut life, 11);
-        let denied = writer(db.clone()).await;
+        let denied = writer(db.clone());
         denied.lease.revoked.cancel();
         let failed = send();
         denied.apply_attribute(inbox.try_recv().expect("denied"), &mut life, 12);
