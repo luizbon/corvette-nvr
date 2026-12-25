@@ -379,6 +379,7 @@ async fn hold_erases_decoder_history_before_re_admission() {
     use corvette_domain::DecodeBackend;
     use corvette_media::MediaCodec;
     use corvette_media::decode::{VaFailure, VaOpenFailure, VaOpenStage};
+    use tokio::time::{Duration, timeout};
     let root = tempfile::tempdir().expect("root");
     let id = CameraId::new("door").expect("camera");
     let config = corvette_config::CorvetteConfig::from_yaml_str(
@@ -393,6 +394,7 @@ async fn hold_erases_decoder_history_before_re_admission() {
         .expect("feed");
     let decoder = feed.decode.as_ref().expect("decoder");
     for external in [false, true] {
+        assert!(gate.acquire().is_some(), "admitted before hold");
         decoder.send_modify(|s| {
             s.requested = Some(DecodeBackend::Vaapi);
             s.pending = true;
@@ -425,13 +427,16 @@ async fn hold_erases_decoder_history_before_re_admission() {
                     Some(&feed),
                 );
             } else {
-                catalog
-                    .set_hold(id.clone(), "admin".into(), hold)
-                    .await
-                    .expect("change");
+                timeout(
+                    Duration::from_secs(3),
+                    catalog.set_hold(id.clone(), "admin".into(), hold),
+                )
+                .await
+                .expect("drain current leases")
+                .expect("change");
             }
             if !hold {
-                tokio::time::timeout(std::time::Duration::from_secs(1), gate.admitted())
+                timeout(Duration::from_secs(1), gate.admitted())
                     .await
                     .expect("resume");
             }
