@@ -1,5 +1,7 @@
 //! Opt-in, loopback-only HTTPS and authenticated RTSP transports for the NVR.
 mod accounts;
+mod attributes;
+pub use attributes::AttributeRequest;
 mod auth;
 mod catalog;
 mod favorites;

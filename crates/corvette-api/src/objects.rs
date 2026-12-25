@@ -21,7 +21,7 @@ pub(crate) struct Delivery {
 /// The lease is captured at admission, never reacquired by a delayed worker.
 #[derive(Clone)]
 pub struct ObjectWriter {
-    lease: Lease,
+    pub(crate) lease: Lease,
     db: Arc<StorageDb>,
     mqtt: Option<MqttCamera>,
     #[cfg(any(test, feature = "test-util"))]

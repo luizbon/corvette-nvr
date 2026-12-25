@@ -325,7 +325,8 @@ Teardown finalizes active objects once on decoder workers and async teardown.
 Commits require an admitted camera and an attached recording index. SQLite
 commits run through the session's original `ObjectWriter` and admitted lease.
 Persistence does not depend on HTTPS or the catalog allowlist. There is no HTTP
-timeline route. Live sub-label attribution and field qualification remain open.
+timeline route. An administrator can [label an active object](#live-object-sub-labels).
+Automatic enrichment and sustained field qualification are separate.
 
 #### INT8 color crops
 
@@ -717,6 +718,26 @@ events per camera (429 when full). Live tracking writes visible, zone, stationar
 and gone transitions for an admitted camera with recording storage. A privacy hold
 or a missing index rejects the commit. Detection-only cameras without an index do
 not persist a timeline.
+
+#### Live object sub-labels
+
+For an active confirmed object from the `events` WebSocket topic, an administrator
+can `POST /api/events/{camera}/{id}/sub_label` with a JSON body such as
+`{"sub_label":"courier"}`. Use the opaque object ID from the event, not a custom
+recording event ID. This adds an `attribute` transition; it does not replace the
+primary class, start recording, change retention, or run a recognition model.
+The camera must be granted, admitted and tracking with a recording index.
+Normal management session and origin checks apply. The body is limited to 1 KiB;
+the only field is a nonempty label of at most 128 UTF-8 bytes without controls.
+The tracker supplies the score and stream time. Events may share a timestamp;
+use delivery or journal sequence order.
+
+`204` confirms persistence before best-effort delivery. `409` means there is
+no active writer, the ID is stale/unknown or the label has not changed. The
+session queues at most eight requests (`429` when full). A hold, unavailable
+worker, write error or three-second response timeout returns `503`. A write
+already in progress may complete after a timeout. A queued request never
+transfers to a new stream generation. Privacy revocation still applies.
 
 #### WebSocket subscriptions
 

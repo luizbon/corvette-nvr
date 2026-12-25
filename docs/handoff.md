@@ -56,14 +56,14 @@ Review new or changed external heads against their issues and prior feedback.
 Coordinate conflicts without modifying the contributor's branch. Track review
 outcomes on GitHub; keep watching the active implementation PR independently.
 
-## Current product checkpoint · PR #206
+## Current product checkpoint · PR #207
 
-- PR #205 merged at `e2f3cd8504c3c07dbe0f99f7103ed770b1f38568`; #60 remains
-  open for live sub-label attribution and field qualification. PR #206 is a
-  test-only Eco readiness fix for #192 (`REQ-ING-002`). It waits for both decode
-  progress and recorder health before the existing `online` assertion. #184
-  remains a separate RTSP investigation. This is not a release or field
-  qualification.
+- PR #206 merged at `24defabb1715524935bc8ccecd061faac74d0e65`; #192 is closed.
+  The separate RTSP issue #184 was resolved by #196. PR #207 adds live object
+  sub-labels to #60 and prepares the integrated `v0.2.0-alpha.20` event preview.
+  See the PR and issue for actual merge, release and isolated validation status.
+  Do not infer live qualification (#170), multi-camera throughput (#193), or
+  cross-stream retention (#191) from a synthetic lifecycle fixture.
 - M1 recorder and Live shipped. M2 detection/tracking is in progress. The pilot
   runs **v0.1.4** alongside Frigate. [#198](https://github.com/luizbon/corvette-nvr/issues/198)
   closed after the isolated alpha.19 trial and stable #201 backport of #200.

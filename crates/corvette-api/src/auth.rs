@@ -64,6 +64,10 @@ pub(crate) fn routes(accounts: Accounts) -> Router {
                     post(crate::catalog::events::create).layer(DefaultBodyLimit::max(1024)),
                 )
                 .route(
+                    "/api/events/{camera}/{id}/sub_label",
+                    post(crate::attributes::assign).layer(DefaultBodyLimit::max(1024)),
+                )
+                .route(
                     "/api/events/{id}/end",
                     axum::routing::put(crate::catalog::events::end),
                 )

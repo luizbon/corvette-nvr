@@ -239,3 +239,23 @@ async fn cancelled_commit_preserves_visible_before_gone_and_reconnect_gets_a_new
     assert_eq!(fresh.len(), 1);
     assert_ne!(fresh[0].id, object_id);
 }
+
+// @REQ-TRK-004
+#[tokio::test]
+async fn idle_batches_and_sessions_without_storage_do_not_dispatch_blocking_jobs() {
+    use futures_util::FutureExt;
+    let id = CameraId::new("door").expect("id");
+    let mut session = plan(&id).session();
+    assert_eq!(
+        session.commit_async(vec![event(id.clone())]).now_or_never(),
+        Some(true)
+    );
+    let root = tempfile::tempdir().expect("root");
+    let gate = Privacy::load(root.path(), &id, true, false).expect("policy");
+    session.object_writer = Some(ObjectWriter::new(
+        gate.admitted().await,
+        Arc::new(StorageDb::open_in_memory().expect("db")),
+        None,
+    ));
+    assert_eq!(session.commit_async(Vec::new()).now_or_never(), Some(true));
+}

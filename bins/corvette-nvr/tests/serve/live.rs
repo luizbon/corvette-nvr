@@ -507,7 +507,7 @@ async fn mobilenet_runs_on_shared_rtsp_without_changing_recording() {
             config(port, main.local_addr().expect("main"), "")
                 .replace(
                     "detect_fps: 7",
-                    "decode: true\n    mobilenet: true\n    motion: {threshold: 8}",
+                    "decode: true\n    mobilenet: true\n    motion: {threshold: 8}\n    zones: {porch: {points: [[0,0],[1,0],[1,1],[0,1]], objects: [person]}}",
                 )
                 .replace("[record]", "[record,detect]")
         })
@@ -549,30 +549,14 @@ async fn mobilenet_runs_on_shared_rtsp_without_changing_recording() {
                 assert_eq!(door["inference_busy"], 0);
                 assert_eq!(door["detections"], 2, "{door}");
                 assert!(door["inference_us"].as_u64().expect("elapsed") > 0);
-                let timeline = {
-                    let conn =
-                        rusqlite::Connection::open(root.path().join("recordings/index.sqlite"))
-                            .expect("index");
-                    let mut stmt = conn
-                        .prepare("select payload from object_timeline order by seq")
-                        .expect("timeline");
-                    let rows = stmt
-                        .query_map([], |row| row.get::<_, String>(0))
-                        .expect("rows");
-                    rows.map(|row| {
-                        serde_json::from_str::<corvette_domain::DomainEvent>(&row.expect("row"))
-                            .expect("event")
-                    })
-                    .collect::<Vec<_>>()
-                };
-                assert!(!timeline.is_empty(), "live timeline");
-                assert_eq!(timeline[0].transition, corvette_domain::Transition::Visible);
+                attributes::label_person(root.path(), &client, &mut rest, &cookie).await;
                 break;
             }
             sleep(Duration::from_millis(500)).await;
             rtsp::send_units(&mut source, &[(u32::from(seq) + 1, rtsp::PHOTO, true)], seq).await;
         }
         rest.call("PUT", "door/privacy", &cookie, 204).await;
+        rest.create("events/door/stale/sub_label", &cookie, json!({"sub_label":"held"}), ORIGIN, 503).await;
         let stats = rest.get("stats", &cookie, 200).await;
         for key in [
             "inference_runs",
@@ -787,3 +771,6 @@ mod eco_readiness_tests {
         }
     }
 }
+
+#[path = "attributes.rs"]
+mod attributes;

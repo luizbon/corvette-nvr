@@ -77,6 +77,7 @@ impl Plan {
         Session {
             camera: self.camera.clone(),
             lifecycle: None,
+            attributes: None,
             object_writer: writer,
             last_pts_us: None,
             decoder: VideoDecoder::new(self.hwaccel),
@@ -216,6 +217,7 @@ struct Crop {
 struct Session {
     camera: CameraId,
     lifecycle: Option<Lifecycle>,
+    attributes: Option<tokio::sync::mpsc::Receiver<corvette_api::AttributeRequest>>,
     object_writer: Option<corvette_api::ObjectWriter>,
     last_pts_us: Option<i64>,
     decoder: VideoDecoder,
@@ -234,6 +236,7 @@ impl Session {
         Session {
             camera: self.camera.clone(),
             lifecycle: None,
+            attributes: None,
             object_writer: None,
             last_pts_us: None,
             decoder: VideoDecoder::new(self.decoder.active_backend()),
@@ -253,6 +256,10 @@ impl Session {
     fn start_lifecycle(&mut self, video: Option<&Arc<VideoStream>>) -> Result<(), &'static str> {
         if self.lifecycle.is_none() && self.feedback.tracker.is_some() {
             let start_us = video.map_or(0, |stream| stream.start_unix_us);
+            self.attributes = self
+                .object_writer
+                .as_ref()
+                .map(|writer| writer.attribute_inbox());
             self.lifecycle = Some(
                 Lifecycle::new(self.camera.clone(), start_us)
                     .map_err(|_| "cannot create object lifecycle")?,
@@ -284,38 +291,40 @@ impl Session {
         }
     }
 
-    /// The blocking task owns the real session until the write finishes. If
-    /// this future is cancelled, its placeholder is dropped instead; the real
-    /// session is finalized by that task after the earlier write completes.
     async fn commit_async(&mut self, events: Vec<DomainEvent>) -> bool {
-        let Some(writer) = self.object_writer.clone() else {
-            return true;
-        };
-        if events.is_empty() {
+        if events.is_empty() || self.object_writer.is_none() {
             return true;
         }
-        let camera = self.camera.clone();
+        self.on_worker(move |session| session.commit(&events)).await
+    }
+
+    // Keep the real session in the blocking task until persistence finishes.
+    // Cancelling the waiter must not let teardown publish Gone before the edit.
+    async fn on_worker(&mut self, write: impl FnOnce(&mut Session) + Send + 'static) -> bool {
         let placeholder = self.placeholder();
-        let owned = std::mem::replace(self, placeholder);
-        let result = tokio::task::spawn_blocking(move || {
-            let result = writer.commit(&events);
-            (owned, result)
+        let mut owned = std::mem::replace(self, placeholder);
+        match tokio::task::spawn_blocking(move || {
+            write(&mut owned);
+            owned
         })
-        .await;
-        match result {
-            Ok((session, Ok(()))) => {
-                *self = session;
-                true
-            }
-            Ok((session, Err(error))) => {
-                tracing::error!(camera = %camera, %error, "object timeline commit failed");
+        .await
+        {
+            Ok(session) => {
                 *self = session;
                 true
             }
             Err(error) => {
-                tracing::error!(camera = %camera, %error, "object timeline task failed");
+                tracing::error!(camera = %self.camera, %error, "object timeline task failed");
                 false
             }
+        }
+    }
+
+    fn attribute(&mut self, request: corvette_api::AttributeRequest) {
+        if let (Some(writer), Some(life), Some(pts)) =
+            (&self.object_writer, &mut self.lifecycle, self.last_pts_us)
+        {
+            writer.apply_attribute(request, life, pts);
         }
     }
 
@@ -394,6 +403,11 @@ impl Session {
                     tx.send_replace(*stats);
                 }
                 packet = sub.recv_with_loss() => return packet,
+                Some(request) = async { self.attributes.as_mut()?.recv().await } => {
+                    if !self.on_worker(move |session| session.attribute(request)).await {
+                        return None;
+                    }
+                }
             }
         }
     }

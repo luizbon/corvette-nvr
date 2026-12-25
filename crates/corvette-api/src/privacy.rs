@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 #[derive(Clone)]
 pub struct Lease {
     pub(crate) objects: Arc<crate::objects::Objects>,
+    pub(crate) attributes: crate::attributes::Attributes,
     pub revoked: CancellationToken,
     _active: watch::Receiver<()>,
 }
@@ -135,6 +136,7 @@ impl Privacy {
                 state.generation += 1;
                 Lease {
                     objects: self.objects.clone(),
+                    attributes: watch::Sender::new(None),
                     revoked: CancellationToken::new(),
                     _active: self.active.subscribe(),
                 }

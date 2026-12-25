@@ -691,6 +691,16 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   health. No production status publisher or deadline changed. See the PR for
   exact-head gates and merge status.
 
+- [PR #207: Label active objects through the live tracker](https://github.com/luizbon/corvette-nvr/pull/207)
+  completes the implementation of [#60](https://github.com/luizbon/corvette-nvr/issues/60)
+  (`REQ-TRK-004`) after #159–161 and #205. [Scoped management requests](../crates/corvette-api/src/attributes.rs)
+  use a bounded per-generation inbox and the existing ordered writer. [Serve
+  fixtures](../bins/corvette-nvr/tests/serve/attributes.rs) check admission, zone
+  attribution, duplicate suppression, SQLite and WebSocket agreement. The earlier
+  custom-event GOP protection and expiry tests remain in scope. See the PR for
+  exact-head gates, merge and `v0.2.0-alpha.20` preview evidence. No automatic
+  identity recognition, pilot detection enablement or Frigate replacement.
+
 ## After M2
 
 - **M3:** Build on #26 with session hardening and auditing. Use tracked events for review aggregation, complete MQTT parity and add notifications. Add previews, exports, cases, media reconciliation, WebRTC and Birdseye. Verify Home Assistant contracts and that referenced recordings survive retention.

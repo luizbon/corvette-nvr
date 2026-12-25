@@ -75,6 +75,7 @@ fn first_frame_after_gap_is_a_fresh_reference() {
     let mut session = Session {
         camera: CameraId::new("door").expect("id"),
         lifecycle: None,
+        attributes: None,
         object_writer: None,
         last_pts_us: None,
         decoder: VideoDecoder::new(DecodeBackend::Cpu),

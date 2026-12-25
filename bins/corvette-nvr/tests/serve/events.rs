@@ -2,7 +2,7 @@ use super::*;
 const CREATE: &str = "events/door/front%20gate/create";
 
 impl Rest {
-    async fn create(
+    pub(super) async fn create(
         &mut self,
         path: &str,
         cookie: &str,

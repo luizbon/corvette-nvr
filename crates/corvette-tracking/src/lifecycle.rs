@@ -4,6 +4,7 @@ use crate::{Detection, MAX_DETECTIONS, Track, Tracker, valid_class_name};
 use corvette_domain::{CameraId, DomainEvent, Transition};
 use std::collections::BTreeMap;
 
+#[derive(Clone)]
 pub struct Lifecycle {
     camera: CameraId,
     generation: u128,
@@ -11,6 +12,7 @@ pub struct Lifecycle {
     objects: BTreeMap<u64, Object>,
 }
 
+#[derive(Clone)]
 struct Object {
     id: CameraId,
     label: String,
