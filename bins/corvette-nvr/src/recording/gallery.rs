@@ -72,17 +72,20 @@ pub(crate) struct Image {
 }
 
 impl Image {
-    #[cfg(unix)]
     fn rgb(&self) -> Option<Arc<[u8]>> {
-        let [u, v] = &self.chroma;
-        let size = (self.frame.stride, self.frame.height);
-        let picture = corvette_inference::I420::from_planes(size, [&self.frame.y, u, v]).ok()?;
-        Some(picture.rgb8())
-    }
-
-    #[cfg(not(unix))]
-    fn rgb(&self) -> Option<Arc<[u8]>> {
-        None
+        #[cfg(unix)]
+        {
+            let [u, v] = &self.chroma;
+            let size = (self.frame.stride, self.frame.height);
+            let planes = [self.frame.y.as_slice(), u, v];
+            let picture = corvette_inference::I420::from_planes(size, planes).ok()?;
+            Some(picture.rgb8())
+        }
+        #[cfg(not(unix))]
+        {
+            // Live detection, the only source of images, requires Unix.
+            None
+        }
     }
 }
 
