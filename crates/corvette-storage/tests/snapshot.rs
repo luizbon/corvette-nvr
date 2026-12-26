@@ -182,6 +182,9 @@ fn opens_only_complete_regular_clean_images_within_bounds() {
     let dir = root.path().join("porch");
     let read = || open(root.path(), &id("porch"), &id("event-1"));
     assert_eq!(read().expect("no camera directory"), None);
+    fs::write(&dir, b"not a directory").expect("obstacle");
+    assert!(read().is_err(), "a storage fault is not an expired image");
+    fs::remove_file(&dir).expect("clear");
     let rgb: Vec<u8> = (0..18).collect();
     let mut best = candidate(100);
     best.consider(frame(1, 1.), (3, 2), rgb.clone().into())

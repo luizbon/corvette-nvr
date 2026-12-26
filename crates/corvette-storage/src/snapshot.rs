@@ -52,6 +52,15 @@ pub struct Picture {
     pub rgb: Vec<u8>,
 }
 
+/// An image can expire between its index lookup and any later step.
+fn present<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// Blocking. None when the image has expired or was never completed. The size
 /// is checked before any pixel buffer is allocated.
 pub fn open(
@@ -60,23 +69,21 @@ pub fn open(
     object: &CameraId,
 ) -> Result<Option<Picture>, StorageError> {
     let path = camera_dir(root, camera)?.join(file_name(camera, object));
-    let missing = |error: &io::Error| error.kind() == io::ErrorKind::NotFound;
-    let info = match fs::symlink_metadata(&path) {
-        Err(error) if missing(&error) => return Ok(None),
-        info => info?,
-    };
     let invalid = || StorageError::InvalidConfig("invalid stored snapshot".into());
+    let Some(info) = present(fs::symlink_metadata(&path))? else {
+        return Ok(None);
+    };
     if !info.is_file() {
         return Err(invalid());
     }
-    let file = match fs::File::open(&path) {
-        Err(error) if missing(&error) => return Ok(None),
-        file => file?,
+    let Some(file) = present(fs::File::open(&path))? else {
+        return Ok(None);
     };
     let mut decoder = WebPDecoder::new(io::BufReader::new(file)).map_err(|_| invalid())?;
     let size = decoder.dimensions();
+    // An alpha channel needs a larger buffer than the clean RGB we store.
     let length = rgb_len(size)
-        .filter(|_| !decoder.has_alpha() && !decoder.is_animated())
+        .filter(|length| decoder.output_buffer_size() == Some(*length))
         .ok_or_else(invalid)?;
     let mut rgb = vec![0; length];
     decoder.read_image(&mut rgb).map_err(|_| invalid())?;
