@@ -343,6 +343,7 @@ mod tests {
     #![allow(clippy::expect_used)]
     use super::*;
     use corvette_media::{MediaCodec, StreamDescriptor, VideoDimensions, VideoStream};
+    use corvette_storage::recorder::SampleSpan;
 
     fn packet(video: &Arc<VideoStream>, pts_us: i64) -> Arc<EncodedPacket> {
         Arc::new(EncodedPacket {
@@ -418,6 +419,49 @@ mod tests {
             assert_eq!(pending.len(), 1);
             assert_eq!(pending[0].motion_count, expected);
         }
+    }
+
+    // @REQ-REC-002
+    #[test]
+    fn rotation_end_rejects_early_and_gap_keyframes() {
+        let dir = tempfile::tempdir().expect("root");
+        let record = Arc::new(VideoStream {
+            parameters: None,
+            start_unix_us: 1_000_000,
+            descriptor: StreamDescriptor {
+                codec: MediaCodec::H264,
+                dimensions: Some(VideoDimensions::new(32, 32).expect("dimensions")),
+                clock_rate: 90_000,
+                extradata: vec![1, 66, 0, 10].into(),
+            },
+        });
+        let recorder = SegmentRecorder::new(RecorderConfig {
+            camera_id: CameraId::new("door").expect("camera"),
+            recordings_root: dir.path().to_path_buf(),
+            segment_duration_us: 1_000_000,
+            codec: MediaCodec::H264,
+            dimensions: VideoDimensions::new(32, 32).expect("dimensions"),
+            timescale: 90_000,
+            extradata: vec![1, 66, 0, 10].into(),
+        })
+        .expect("recorder");
+        let span = SampleSpan {
+            video: Arc::downgrade(&record),
+            pts: 0..=0,
+            absolute: None,
+        };
+        assert_eq!(
+            recorder.rotation_end(&packet(&record, 500_000), &span),
+            None
+        );
+        assert_eq!(
+            recorder.rotation_end(&packet(&record, 1_000_000), &span),
+            Some(2_000_000)
+        );
+        assert_eq!(
+            recorder.rotation_end(&packet(&record, 2_000_000), &span),
+            None
+        );
     }
 
     // @REQ-REC-002 @REQ-ING-006
