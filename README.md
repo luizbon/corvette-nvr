@@ -88,7 +88,8 @@ synchronized device clock. Missing, overflowing or ambiguous intervals do not
 match. Rotation keyframes form an exclusive boundary, so adjacent segments do
 not share one sample. Late results can update the last 128 segments of the
 active session only in the same admission and stream generation. Reconnects,
-privacy changes and replacement sources clear stale independent evidence.
+packet discontinuity, privacy changes and replacement sources clear stale
+independent evidence.
 Skipped, cancelled or dropped analysis and recovery of unindexed files can
 leave only continuous coverage. There is no backfill. Set `continuous_days`
 for the minimum history you need.

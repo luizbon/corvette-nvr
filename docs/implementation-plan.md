@@ -706,8 +706,8 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   (`REQ-REC-001/002`). Keep shared-source pointer and relative-PTS matching.
   Independent sources use checked absolute microsecond intervals, admission
   generations, stream epochs and exclusive rotation boundaries. Missing or
-  overflowing clocks do not match. Stale, cancelled, dropped or replacement
-  evidence does not enrich a new recording. See the PR for exact-head CRAP,
+  overflowing clocks do not match. Stale, cancelled, discontinuous, dropped or
+  replacement evidence does not enrich a new recording. See the PR for exact-head CRAP,
   mutation, deduplication, CI and merge status. Field comparison remains open.
 
 ## After M2

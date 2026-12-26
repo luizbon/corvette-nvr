@@ -86,6 +86,17 @@ impl Reporter {
         }
     }
 
+    pub(crate) fn invalidate(&self) {
+        let Some(inner) = &self.0 else {
+            return;
+        };
+        let mut state = inner
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.epoch = state.epoch.wrapping_add(1);
+    }
+
     pub(crate) fn report(
         &self,
         source: Option<&Arc<VideoStream>>,
@@ -214,6 +225,16 @@ impl Activity {
         }
     }
 
+    pub(super) fn invalidate(&mut self) {
+        if !self.independent {
+            return;
+        }
+        self.waiting.clear();
+        self.history.clear();
+        self.recording_source = None;
+        while self.inbox.try_recv().is_ok() {}
+    }
+
     pub(super) fn close(
         &mut self,
         span: SampleSpan,
@@ -226,8 +247,7 @@ impl Activity {
                 .as_ref()
                 .is_some_and(|old| !old.ptr_eq(&span.video))
         {
-            self.waiting.clear();
-            self.history.clear();
+            self.invalidate();
         }
         self.recording_source = Some(span.video.clone());
         let mut closed = Closed {
@@ -574,6 +594,53 @@ mod tests {
             );
             assert_eq!(row.motion_count, 0);
         }
+    }
+
+    // @REQ-REC-002 @REQ-ING-006
+    #[test]
+    fn independent_discontinuity_and_recording_loss_drop_pending_evidence() {
+        let mut tx = Reporter::default();
+        let mut activity = tx.subscribe(2, true);
+        activity.admit(1);
+        let record = video_at(1_000_000);
+        let detect = video_at(2_000_000);
+        tx.report(Some(&detect), 500_000, 1, Motion);
+        activity.collect();
+        tx.invalidate();
+        let row = activity.close(
+            SampleSpan {
+                video: Arc::downgrade(&record),
+                pts: 0..=1_000_000,
+                absolute: Some(1_000_000..3_000_000),
+            },
+            segment("detect-loss"),
+        );
+        assert_eq!(row.motion_count, 0);
+        tx.report(Some(&detect), 500_000, 1, Motion);
+        activity.collect();
+        activity.invalidate();
+        let row = activity.close(
+            SampleSpan {
+                video: Arc::downgrade(&record),
+                pts: 0..=1_000_000,
+                absolute: Some(1_000_000..3_000_000),
+            },
+            segment("recording-loss"),
+        );
+        assert_eq!(row.motion_count, 0);
+    }
+
+    // @REQ-REC-002
+    #[test]
+    fn shared_source_keeps_pointer_matching_after_an_epoch_invalidation() {
+        let mut tx = Reporter::default();
+        let mut activity = tx.subscribe(2, false);
+        let video = video_at(1_000_000);
+        tx.report(Some(&video), 100, 0, Motion);
+        activity.collect();
+        tx.invalidate();
+        let row = activity.close(span(&video, 0..=1_000_000), segment("shared"));
+        assert_eq!(row.motion_count, 1);
     }
 
     // @REQ-REC-002

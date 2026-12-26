@@ -513,6 +513,7 @@ impl Input {
         .map_err(media_failure)?;
         let mut check = tokio::time::interval(Duration::from_secs(1));
         let mut retention = tokio::time::interval(Duration::from_secs(60));
+        let mut dropped = 0;
         loop {
             tokio::select! {
                 biased;
@@ -523,8 +524,15 @@ impl Input {
                     // The video queue only closes on DisconnectSlow eviction.
                     let packet = packet.ok_or_else(|| input_error("video queue overflow"))?;
                     let now = Instant::now().into_std();
+                    let lost = sub.dropped_count();
+                    if dropped != lost {
+                        if let Some(recording) = &self.recording {
+                            recording.invalidate();
+                        }
+                        dropped = lost;
+                    }
                     let (count, last_pts) = self.batch(packet, sub).await?;
-                    let (snapshot, change) = health.record_batch(now, count, sub.dropped_count());
+                    let (snapshot, change) = health.record_batch(now, count, lost);
                     if let Some(feed) = &self.feed {
                         feed.publish(snapshot, last_pts);
                     }

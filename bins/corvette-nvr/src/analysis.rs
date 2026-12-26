@@ -122,6 +122,7 @@ impl Plan {
                 return;
             };
             if dropped != stats.dropped || state.changed(&packet) {
+                self.reporter.invalidate();
                 let pts_us = state.last_pts_us.unwrap_or(0);
                 let events = state.finish_lifecycle(pts_us);
                 if !state.commit_async(events).await {

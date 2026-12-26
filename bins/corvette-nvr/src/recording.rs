@@ -267,6 +267,16 @@ impl Recording {
         }
     }
 
+    pub(crate) fn invalidate(&self) {
+        let mut writer = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(activity) = &mut writer.activity {
+            activity.invalidate();
+        }
+    }
+
     pub(crate) async fn write(&self, packets: Vec<Arc<EncodedPacket>>) -> Result<(), RuntimeError> {
         self.disk(move |writer| {
             for packet in packets {
