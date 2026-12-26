@@ -21,7 +21,7 @@ use corvette_storage::{
 const LOW_DISK_BYTES: u64 = 268_435_456;
 
 pub(crate) struct Archive {
-    root: PathBuf,
+    pub(crate) root: PathBuf,
     pub(crate) db: Arc<StorageDb>,
     pub(crate) gallery: Gallery,
     // Recovery may remove partial files. Exclude a second writer until the last I/O completes.
@@ -122,9 +122,14 @@ impl Writer {
             now,
             available(root)?,
         )?;
-        self.archive
+        // Never let an image that cannot be removed fail a recording retry.
+        if let Err(error) = self
+            .archive
             .db
-            .reap_snapshots(root, &self.camera, &self.policy, now)?;
+            .reap_snapshots(root, &self.camera, &self.policy, now)
+        {
+            tracing::warn!(camera = %self.camera, %error, "snapshot expiry failed");
+        }
         Ok(())
     }
 

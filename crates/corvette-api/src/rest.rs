@@ -39,6 +39,7 @@ pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         )
         .route("/api/live-view", get(live_view))
         .route("/api/events", get(events))
+        .route("/api/events/{id}/snapshot.jpg", get(crate::snapshots::jpeg))
         .route("/api/{camera}/recordings", get(recordings))
 }
 

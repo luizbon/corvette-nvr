@@ -2,7 +2,7 @@
 use corvette_domain::{BoundingBox, CameraId};
 use corvette_storage::{
     StorageDb,
-    snapshot::{BestSnapshot, FrameInfo},
+    snapshot::{BestSnapshot, FrameInfo, Picture, open},
 };
 use image_webp::WebPDecoder;
 use std::{fs, io::BufReader, path::Path, sync::Arc};
@@ -172,4 +172,53 @@ fn rejects_camera_links_and_never_replaces_a_link_at_the_destination() {
     assert!(path.is_symlink());
     assert_eq!(fs::read(target).expect("sibling file"), b"unchanged");
     assert_eq!(fs::read_dir(dir).expect("dir").count(), 1);
+}
+
+// @REQ-REC-004 @REQ-SEC-009
+#[test]
+fn opens_only_complete_regular_clean_images_within_bounds() {
+    use image_webp::{ColorType, WebPEncoder};
+    let root = tempfile::tempdir().expect("root");
+    let dir = root.path().join("porch");
+    let read = || open(root.path(), &id("porch"), &id("event-1"));
+    assert_eq!(read().expect("no camera directory"), None);
+    let rgb: Vec<u8> = (0..18).collect();
+    let mut best = candidate(100);
+    best.consider(frame(1, 1.), (3, 2), rgb.clone().into())
+        .expect("frame");
+    best.publish(root.path()).expect("publish");
+    assert_eq!(read().expect("image"), Some(Picture { size: (3, 2), rgb }));
+    let path = dir.join("porch-event-1-clean.webp");
+    let write = |(width, height): (u32, u32), color, channels| {
+        let mut out = Vec::new();
+        let data = vec![7; (width * height) as usize * channels];
+        WebPEncoder::new(&mut out)
+            .encode(&data, width, height, color)
+            .expect("encode");
+        fs::write(&path, out).expect("write");
+    };
+    write((4096, 506), ColorType::Rgb8, 3);
+    assert_eq!(
+        read().expect("at limit").expect("image").rgb.len(),
+        4096 * 506 * 3
+    );
+    write((4096, 507), ColorType::Rgb8, 3);
+    assert!(read().is_err(), "too many pixels");
+    write((4097, 1), ColorType::Rgb8, 3);
+    assert!(read().is_err(), "too wide");
+    write((2, 2), ColorType::Rgba8, 4);
+    assert!(read().is_err(), "not a clean RGB image");
+    fs::write(&path, b"RIFF").expect("truncate");
+    assert!(read().is_err());
+    fs::remove_file(&path).expect("remove");
+    fs::create_dir(&path).expect("directory");
+    assert!(read().is_err());
+    fs::remove_dir(&path).expect("remove");
+    #[cfg(unix)]
+    {
+        let target = root.path().join("target");
+        fs::write(&target, b"x").expect("target");
+        std::os::unix::fs::symlink(&target, &path).expect("link");
+        assert!(read().is_err());
+    }
 }

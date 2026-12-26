@@ -8,7 +8,7 @@ async fn deny_management(rest: &mut Rest, cookie: &str) {
         ("DELETE", "door/recordings"),
         ("POST", "media/sync"),
         ("GET", "media/sync/current"),
-        ("GET", "events/opaque/snapshot.jpg"),
+        ("POST", "events/opaque/snapshot.jpg"),
         ("GET", "exports/opaque/download"),
         ("GET", "live/yard/index.m3u8"),
         ("GET", "not-yet-classified"),
@@ -81,6 +81,8 @@ async fn viewer_access() {
     ] {
         rest.get(route, &viewer, 403).await;
     }
+    // Implemented and scoped: unknown and ungranted images look the same.
+    rest.get("events/opaque/snapshot.jpg", &viewer, 404).await;
     rest.get("yard/recordings", "", 401).await;
     assert_eq!(rest.get("yard/recordings", &admin, 200).await, json!([]));
     rest.get("lobby/recordings", &admin, 403).await;

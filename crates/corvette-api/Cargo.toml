@@ -12,6 +12,8 @@ workspace = true
 test-util = []
 
 [dependencies]
+image.workspace = true
+time.workspace = true
 corvette-tracking.workspace = true
 rumqttc.workspace = true
 futures-util.workspace = true
