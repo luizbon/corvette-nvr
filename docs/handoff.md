@@ -56,12 +56,14 @@ Review new or changed external heads against their issues and prior feedback.
 Coordinate conflicts without modifying the contributor's branch. Track review
 outcomes on GitHub; keep watching the active implementation PR independently.
 
-## Current product checkpoint · object snapshots
+## Current product checkpoint · detector scaling
 
-- [#65](https://github.com/luizbon/corvette-nvr/issues/65): #208 added the clean
-  WebP library and #210 live capture (`e849ff2`). The follow-up adds the scoped
-  [JPEG route](../README.md#clean-snapshots) and targets `v0.2.0-alpha.21`.
-  Check the issue for release and field evidence before repeating a trial.
+- [#65](https://github.com/luizbon/corvette-nvr/issues/65) closed after the
+  [isolated alpha.21 trial](https://github.com/luizbon/corvette-nvr/issues/65#issuecomment-8090324728).
+  It used the public fixture, not real feeds. See [clean snapshots](../README.md#clean-snapshots).
+- [#193](https://github.com/luizbon/corvette-nvr/issues/193): the detector pool
+  shares one compiled graph. Use the [offline comparison](../README.md#offline-detector-scaling-193)
+  for throughput and memory. Live load evidence is still needed; keep #170 separate.
 - [Alpha.20 on the old host](https://github.com/luizbon/corvette-nvr/issues/60#issuecomment-8079363160)
   closed #60 with an isolated public fixture. It did not qualify real feeds.
 - M1 recorder and Live shipped. M2 detection/tracking is in progress. The pilot

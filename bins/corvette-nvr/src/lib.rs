@@ -12,6 +12,8 @@ mod pipeline;
 #[cfg(unix)]
 mod profile;
 mod recording;
+#[cfg(unix)]
+mod scaling;
 use corvette_config::{
     CompositeSecretResolver, CorvetteConfig, EnvSecretResolver, FileSecretResolver,
     import_frigate_yaml,
@@ -50,6 +52,10 @@ where
                 out,
                 err,
             )
+        }
+        #[cfg(unix)]
+        Some("mobilenet-scaling") => {
+            scaling::run(&argv[1..], out, err).unwrap_or_else(|| print_usage(err))
         }
         #[cfg(unix)]
         Some("model-check") => match &argv[1..] {
@@ -447,7 +453,7 @@ pub fn run_serve_with_cancel<W1: Write, W2: Write>(
 fn print_usage<W: Write>(err: &mut W) -> ExitCode {
     let _ = writeln!(
         err,
-        "Usage: corvette-nvr <version|hardware-info|motion-check|model-check <directory>|mobilenet-profile <directory> [--coalesce]|mobilenet-operators <directory> [--coalesce]|print-schema|verify-requirements [req_dir] [root]|validate-config <path>|import-frigate-config <path>|init-admin <path>|init-viewer <path> <username>|serve <path>>"
+        "Usage: corvette-nvr <version|hardware-info|motion-check|model-check <directory>|mobilenet-profile <directory> [--coalesce]|mobilenet-operators <directory> [--coalesce]|mobilenet-scaling <directory> <1-16> [--independent]|print-schema|verify-requirements [req_dir] [root]|validate-config <path>|import-frigate-config <path>|init-admin <path>|init-viewer <path> <username>|serve <path>>"
     );
     ExitCode::FAILURE
 }

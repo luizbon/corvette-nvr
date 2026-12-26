@@ -22,23 +22,31 @@ pub(crate) struct Worker {
 pub(crate) fn load(base: &Path, count: usize) -> Result<Model, &'static str> {
     let start = Instant::now();
     let count = count.max(1);
+    // Compile once. Slots share the immutable graph, never execution state.
+    let first = MobileNet::load(base, &[]).map_err(|_| "cannot load pinned mobilenet.tflite")?;
     let mut slots = Vec::with_capacity(count);
-    for _ in 0..count {
-        let mut model =
-            MobileNet::load(base, &[]).map_err(|_| "cannot load pinned mobilenet.tflite")?;
-        let detect: Box<Detect> = Box::new(move |picture, area, masks| {
-            Ok(model
-                .detect(picture, area, masks)?
-                .map(OwnedDetection::from)
-                .collect())
-        });
-        slots.push(Arc::new(Mutex::new(detect)));
+    for _ in 1..count {
+        let next = first
+            .sharing_graph(&[])
+            .map_err(|_| "cannot prepare a mobilenet worker")?;
+        slots.push(slot(next));
     }
+    slots.push(slot(first));
     Ok(Arc::new(Worker {
         load_us: elapsed(start),
         slots,
         next: AtomicUsize::new(0),
     }))
+}
+
+fn slot(mut model: MobileNet<'static>) -> Arc<Mutex<Box<Detect>>> {
+    let detect: Box<Detect> = Box::new(move |picture, area, masks| {
+        Ok(model
+            .detect(picture, area, masks)?
+            .map(OwnedDetection::from)
+            .collect())
+    });
+    Arc::new(Mutex::new(detect))
 }
 
 impl Worker {

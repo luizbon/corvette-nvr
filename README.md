@@ -164,7 +164,8 @@ Start with one low-resolution 8-bit 4:2:0 input and `detect_fps: 1` on
 older machines. The first sample establishes a reference. On motion, one
 letterboxed crop covers the union of the planned regions, so small objects
 can lose detail. Motion and track requests both drive crops. Cameras share
-a bounded pool of independent model instances. EcoLegacy uses one, Balanced
+a bounded pool of detectors on one compiled model. Each has its own inputs,
+scratch buffers and execution state. EcoLegacy uses one, Balanced
 uses one to four, and HighThroughput uses two to sixteen, based on host cores.
 A sample uses a free slot and skips when its session already has an inference
 or every slot is busy; pictures do not queue. The pool is capped at the number
@@ -482,6 +483,24 @@ change in warm median `graph_ns` (instrumented / control − 1) alongside
 first calls and cgroup data under the [same controls](docs/delivery.md#offline-diagnostic-continuity).
 That difference includes host variation; it is not `unaccounted_ns` or a
 performance threshold for shared CI.
+
+#### Offline detector scaling (#193)
+
+```sh
+cargo run --locked --release -p corvette-nvr -- mobilenet-scaling crates/corvette-inference/fixtures/coral 4
+```
+
+Runs 1–16 detectors at once on the public portrait, as the live pool would if
+every slot were busy. Append `--independent` to compile a separate graph per
+worker for comparison; the live pool always shares one. Each worker uses a
+different crop, completes one untimed call, then five timed calls. Every result
+must equal the same crop run serially, or the command fails without a report.
+
+The JSON report has `calls_per_second` over the timed `wall_ns`, `model_load_ns`
+and `detections` per worker. Measure peak memory outside the process, for
+example with `/usr/bin/time`. Alternate modes and repeat on an otherwise idle
+host. This excludes decoding, recording, scheduling and busy skips, so it is an
+upper bound, not live throughput.
 
 #### Offline spatial layout experiment (#189)
 

@@ -728,6 +728,14 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   timestamp. A failed image cleanup no longer fails a recording retry. See the
   PR and issue for exact-head gates and `v0.2.0-alpha.21` evidence.
 
+- [PR #212: Share one compiled detector graph](https://github.com/luizbon/corvette-nvr/pull/212)
+  references [#193](https://github.com/luizbon/corvette-nvr/issues/193) (`REQ-FND-001`)
+  after #204. The live pool compiles MobileNet once; slots keep separate execution
+  state. [`mobilenet-scaling`](../README.md#offline-detector-scaling-193) compares
+  shared and independent graphs at fixed worker counts and verifies each result
+  against its serial run. Live busy skips, decode drops and recording continuity
+  under load remain open. See the PR for measurements, gates and merge status.
+
 ## After M2
 
 - **M3:** Build on #26 with session hardening and auditing. Use tracked events for review aggregation, complete MQTT parity and add notifications. Add previews, exports, cases, media reconciliation, WebRTC and Birdseye. Verify Home Assistant contracts and that referenced recordings survive retention.

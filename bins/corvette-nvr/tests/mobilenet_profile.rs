@@ -50,6 +50,30 @@ fn profile_requires_one_pinned_model_and_never_prints_partial_results() {
     }
 }
 
+// @REQ-FND-001
+#[test]
+fn scaling_validates_arguments_and_the_model_before_reporting() {
+    let run_with = |args: &[&str]| {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let args = std::iter::once(&"mobilenet-scaling").chain(args);
+        let code = run(args.map(ToString::to_string), &mut out, &mut err);
+        (code, out, String::from_utf8(err).expect("diagnostic"))
+    };
+    let (code, out, err) = run_with(&["private-path", "17"]);
+    assert_eq!((code, out.len()), (ExitCode::FAILURE, 0));
+    assert!(err.starts_with("Usage:") && err.contains("mobilenet-scaling"));
+    let (code, out, err) = run_with(&["private-path", "1"]);
+    assert_eq!((code, out.len()), (ExitCode::FAILURE, 0));
+    assert!(err.starts_with("MobileNet scaling failed: model file unavailable"));
+    assert!(!err.contains("private-path"));
+    let root = "../../crates/corvette-inference/fixtures/coral";
+    let (code, out, err) = run_with(&[root, "1"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
+    let report: serde_json::Value = serde_json::from_slice(&out).expect("one JSON report");
+    assert_eq!(report["graph"], "shared");
+    assert_eq!(report["calls"], 5);
+}
+
 // @REQ-DET-003
 #[test]
 fn one_report_separates_first_call_and_five_warm_completions() {

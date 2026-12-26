@@ -28,7 +28,7 @@ pub struct MobileNet<'a> {
     input: Vec<u8>,
     table: RgbTable<u8>,
     decoder: Decoder<'a>,
-    anchors: Vec<[f32; 4]>,
+    anchors: Arc<[[f32; 4]]>,
     offsets: Vec<f32>,
     scores: Vec<f32>,
 }
@@ -45,11 +45,7 @@ impl<'a> MobileNet<'a> {
         overrides: &[(usize, &'a str)],
         layout: SpatialLayout,
     ) -> Result<Self, ModelError> {
-        let labels: Vec<_> = include_str!("../../fixtures/coral/coco_labels.txt")
-            .lines()
-            .collect();
-        let decoder = Decoder::new((SIDE, SIDE), &labels, overrides, 0.5, 0.5)
-            .map_err(|_| ModelError::Output)?;
+        let decoder = decoder(overrides)?;
         let mut graph = CpuGraph::load(root, &PINNED)?;
         if graph.shape != [1, SIDE, SIDE, 3] {
             return Err(ModelError::Shape);
@@ -58,15 +54,29 @@ impl<'a> MobileNet<'a> {
         if let SpatialLayout::Coalesced = layout {
             coalesce(&mut graph.model).map_err(|_| ModelError::Graph)?;
         }
-        Ok(Self {
-            cpu: graph.compile()?,
+        Ok(Self::assemble(graph.compile()?, decoder, anchors.into()))
+    }
+
+    /// Another detector on the same immutable compiled graph. Inputs, scratch
+    /// buffers and execution state are its own, so both can run concurrently.
+    pub fn sharing_graph(&self, overrides: &[(usize, &'a str)]) -> Result<Self, ModelError> {
+        Ok(Self::assemble(
+            self.cpu.clone(),
+            decoder(overrides)?,
+            self.anchors.clone(),
+        ))
+    }
+
+    fn assemble(cpu: CpuPlan, decoder: Decoder<'a>, anchors: Arc<[[f32; 4]]>) -> Self {
+        Self {
+            cpu,
             input: Vec::new(),
             table: RgbTable::bytes(),
             decoder,
             anchors,
             offsets: Vec::with_capacity(ROWS * 4),
             scores: Vec::with_capacity(ROWS * STRIDE),
-        })
+        }
     }
 
     /// Sample an inclusive camera region as unsigned RGB and return only
@@ -145,6 +155,13 @@ impl<'a> MobileNet<'a> {
             })
             .map_err(|_| ModelError::Output)
     }
+}
+
+fn decoder<'a>(overrides: &[(usize, &'a str)]) -> Result<Decoder<'a>, ModelError> {
+    let labels: Vec<_> = include_str!("../../fixtures/coral/coco_labels.txt")
+        .lines()
+        .collect();
+    Decoder::new((SIDE, SIDE), &labels, overrides, 0.5, 0.5).map_err(|_| ModelError::Output)
 }
 
 impl<'a> DetectorBackend<'a> for MobileNet<'a> {
@@ -294,5 +311,30 @@ mod tests {
         assert!(detector.decode(&heads).expect("reset").is_empty());
         assert_eq!(detector.offsets.len(), 7668);
         assert_eq!(detector.scores.len(), 174447);
+    }
+
+    // @REQ-DET-003 @REQ-FND-001
+    #[test]
+    fn workers_share_one_graph_but_not_labels_or_results() {
+        let root = Path::new("fixtures/coral");
+        let mut first = MobileNet::load(root, &[]).expect("model");
+        let mut second = first.sharing_graph(&[(0, "visitor")]).expect("worker");
+        assert!(Arc::ptr_eq(&first.cpu.plan, &second.cpu.plan));
+        assert!(Arc::ptr_eq(&first.anchors, &second.anchors));
+        assert!(first.sharing_graph(&[(0, "a"), (0, "b")]).is_err());
+        let portrait = include_bytes!("../../fixtures/coral/hopper.rgb");
+        let blank = vec![0; portrait.len()];
+        let labels = |rows: &[Detection<'_>]| -> Vec<String> {
+            rows.iter().map(|row| row.label.to_owned()).collect()
+        };
+        let (named, empty) = std::thread::scope(|scope| {
+            let named = scope.spawn(|| labels(second.infer(portrait).expect("portrait")));
+            let empty = scope.spawn(|| labels(first.infer(&blank).expect("blank")));
+            (named.join().expect("worker"), empty.join().expect("worker"))
+        });
+        assert!(named.contains(&"visitor".to_owned()), "{named:?}");
+        assert!(empty.is_empty(), "{empty:?}");
+        let original = labels(first.infer(portrait).expect("portrait"));
+        assert!(original.contains(&"person".to_owned()), "{original:?}");
     }
 }

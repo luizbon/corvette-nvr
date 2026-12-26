@@ -170,6 +170,7 @@ impl CpuGraph {
     }
 }
 
+#[derive(Clone)]
 struct CpuPlan {
     plan: Arc<TypedRunnableModel>,
     shape: [usize; 4],
