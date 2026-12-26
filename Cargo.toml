@@ -31,6 +31,19 @@ expect_used = "deny"
 [profile.dev.package.argon2]
 opt-level = 3
 
+# Real-model tests spend nearly all their time in these crates.
+[profile.dev.package.tract-core]
+opt-level = 1
+
+[profile.dev.package.tract-data]
+opt-level = 1
+
+[profile.dev.package.tract-linalg]
+opt-level = 1
+
+[profile.dev.package.ndarray]
+opt-level = 1
+
 # Mutation runs rebuild workspace crates constantly but dependencies once.
 # Unoptimised inference otherwise dominates every full test run.
 [profile.mutants]
