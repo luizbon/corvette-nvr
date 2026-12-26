@@ -42,7 +42,7 @@ impl Candidate {
 fn rgb_len((width, height): (u32, u32)) -> Option<usize> {
     let valid =
         matches!((width, height), (1..=4096, 1..=4096)) && (width * height) as usize <= MAX_PIXELS;
-    valid.then_some((width as usize) * (height as usize) * 3)
+    valid.then(|| (width * height * 3) as usize)
 }
 
 /// A stored clean image, tightly packed RGB8.

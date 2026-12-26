@@ -71,9 +71,10 @@ fn surroundings(bbox: BoundingBox, (width, height): (u32, u32)) -> Area {
         let (low, high, scale) = (f64::from(low), f64::from(high), f64::from(size));
         let pad = (high - low) / 10.;
         // Float casts saturate, so a negative start becomes zero.
-        let start = (((low - pad) * scale).floor() as u32).min(size - 1);
+        // A valid box has 0 <= low < high <= 1, hence start < end <= size.
+        let start = ((low - pad) * scale).floor() as u32;
         let end = ((high + pad) * scale).ceil() as u32;
-        (start, end.clamp(start + 1, size))
+        (start, end.min(size))
     };
     let [left, top, right, bottom] = bbox.edges();
     Area {
@@ -255,6 +256,10 @@ mod tests {
         );
         assert_eq!(around([0., 0., 1., 1.], (100, 80)), area((0, 100), (0, 80)));
         assert_eq!(
+            around([0.5, 0.75, 0.75, 0.875], (1000, 800)),
+            area((475, 775), (590, 710))
+        );
+        assert_eq!(
             around([0.99999994, 0., 1., 0.0001], (4096, 1)),
             area((4095, 4096), (0, 1))
         );
@@ -371,6 +376,25 @@ mod tests {
                 "   o     o   o     ..",
                 "  ooo        ooooo ..",
                 "                   ..",
+            ]
+        );
+    }
+
+    // @REQ-REC-004
+    #[test]
+    fn every_label_symbol_has_its_own_shape() {
+        let mut image = RgbImage::from_pixel(79, 9, Rgb([9; 3]));
+        stamp(&mut image, "0123456789-:Z", 1);
+        assert_eq!(
+            art(&image)[1..8],
+            [
+                "  ooo    o    ooo  ooooo    o  ooooo   oo  ooooo  ooo   ooo              ooooo ",
+                " o   o  oo   o   o    o    oo  o      o        o o   o o   o         o       o ",
+                " o  oo   o       o   o    o o  oooo  o        o  o   o o   o                o  ",
+                " o o o   o      o     o  o  o      o oooo    o    ooo   oooo ooooo         o   ",
+                " oo  o   o     o       o ooooo     o o   o  o    o   o     o              o    ",
+                " o   o   o    o    o   o    o  o   o o   o  o    o   o    o          o   o     ",
+                "  ooo   ooo  ooooo  ooo     o   ooo   ooo   o     ooo   oo               ooooo ",
             ]
         );
     }
