@@ -250,7 +250,8 @@ impl Capture {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     #![allow(clippy::expect_used)]
     use super::*;
