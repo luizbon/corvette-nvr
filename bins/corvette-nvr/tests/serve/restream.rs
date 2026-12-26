@@ -326,7 +326,11 @@ cameras:
             .expect("child")
             .wait_with_output()
             .expect("output");
-        let log = String::from_utf8_lossy(&output.stderr);
+        if let Some(handle) = server.2.take() {
+            handle.join().expect("stderr reader");
+        }
+        let stderr = server.1.lock().expect("stderr buffer").clone();
+        let log = String::from_utf8_lossy(&stderr);
         assert!(!output.status.success());
         assert!(log.contains(expected), "{log}");
         assert!(!log.contains(PASSWORD));

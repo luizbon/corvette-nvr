@@ -8,8 +8,11 @@ use corvette_domain::CameraId;
 use corvette_storage::{RecordingSegment, StorageDb};
 use rustix::process::{Pid, Signal, kill_process};
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio::time::{sleep, timeout};
@@ -18,7 +21,7 @@ fn binary() -> Command {
     Command::new(env!("CARGO_BIN_EXE_corvette-nvr"))
 }
 
-struct Server(Option<Child>);
+struct Server(Option<Child>, Arc<Mutex<Vec<u8>>>, Option<JoinHandle<()>>);
 impl Drop for Server {
     fn drop(&mut self) {
         if let Some(mut child) = self.0.take() {
@@ -29,17 +32,31 @@ impl Drop for Server {
 }
 impl Server {
     fn start(path: &Path) -> Self {
-        Self(Some(
-            binary()
-                .arg("serve")
-                .arg(path)
-                .env("RUST_LOG", "info")
-                .env("FRIGATE_TEST_PASS", "camera-secret")
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .expect("start NVR"),
-        ))
+        let mut child = binary()
+            .arg("serve")
+            .arg(path)
+            .env("RUST_LOG", "info")
+            .env("FRIGATE_TEST_PASS", "camera-secret")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start NVR");
+        let mut stderr = child.stderr.take().expect("stderr pipe");
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let reader = captured.clone();
+        let handle = std::thread::spawn(move || {
+            let mut chunk = [0; 8192];
+            loop {
+                match stderr.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => reader
+                        .lock()
+                        .expect("stderr buffer")
+                        .extend_from_slice(&chunk[..read]),
+                }
+            }
+        });
+        Self(Some(child), captured, Some(handle))
     }
     async fn stop(self, signal: Signal, success: bool) -> String {
         self.stop_with_log(signal, success, String::new).await
@@ -63,11 +80,15 @@ impl Server {
             .expect("child")
             .wait_with_output()
             .expect("logs");
+        if let Some(handle) = self.2.take() {
+            handle.join().expect("stderr reader");
+        }
+        let stderr = self.1.lock().expect("stderr buffer").clone();
         let log = format!(
             "{}{}{}",
             captured(),
             String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+            String::from_utf8_lossy(&stderr)
         );
         assert!(!log.contains("camera-secret"));
         assert_eq!(output.status.success(), success, "{log}");
