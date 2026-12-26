@@ -56,7 +56,7 @@ Review new or changed external heads against their issues and prior feedback.
 Coordinate conflicts without modifying the contributor's branch. Track review
 outcomes on GitHub; keep watching the active implementation PR independently.
 
-## Current product checkpoint · #191 review and live snapshot capture
+## Current product checkpoint · #191 review and object snapshots
 
 - [PR #209](https://github.com/luizbon/corvette-nvr/pull/209) implements
   independent record/detect URL alignment with admission generations and
@@ -65,13 +65,10 @@ outcomes on GitHub; keep watching the active implementation PR independently.
   deployed; field comparison and release validation remain separate. Do not
   infer live qualification (#170) or multi-camera throughput (#193) from a
   synthetic lifecycle fixture.
-- [#65](https://github.com/luizbon/corvette-nvr/issues/65): PR #208 merged the
-  clean WebP library at `6240123`. The follow-up on `feature/65-live-capture`
-  wires it into `serve` with a shared memory budget, original-admission checks,
-  an index and expiry. See [clean snapshots](../README.md#clean-snapshots).
-  Next: the authorised, bounded JPEG route with `X-Frame-Time`. Keep it closed
-  until camera grants and rendering limits are enforced. Refresh notices for the
-  WebP codec and its transitive dependencies before the next release.
+- [#65](https://github.com/luizbon/corvette-nvr/issues/65): #208 added the clean
+  WebP library and #210 live capture (`e849ff2`). The follow-up adds the scoped
+  [JPEG route](../README.md#clean-snapshots) and targets `v0.2.0-alpha.21`.
+  Check the issue for release and field evidence before repeating a trial.
 - [Alpha.20 on the old host](https://github.com/luizbon/corvette-nvr/issues/60#issuecomment-8079363160)
   closed #60 with an isolated public fixture. It did not qualify real feeds.
 - M1 recorder and Live shipped. M2 detection/tracking is in progress. The pilot

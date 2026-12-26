@@ -335,6 +335,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "bytemuck"
+version = "1.25.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797"
+
+[[package]]
 name = "byteorder"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -486,7 +492,7 @@ checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
 name = "corvette-api"
-version = "0.2.0-alpha.20"
+version = "0.2.0-alpha.21"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -502,6 +508,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "hyper-util",
+ "image",
  "proptest",
  "rcgen",
  "retina",
@@ -514,6 +521,7 @@ dependencies = [
  "socket2 0.6.7",
  "subtle",
  "tempfile",
+ "time",
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
@@ -524,7 +532,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-config"
-version = "0.2.0-alpha.20"
+version = "0.2.0-alpha.21"
 dependencies = [
  "corvette-domain",
  "corvette-security",
@@ -538,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-domain"
-version = "0.2.0-alpha.20"
+version = "0.2.0-alpha.21"
 dependencies = [
  "schemars",
  "serde",
@@ -547,7 +555,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-inference"
-version = "0.2.0-alpha.20"
+version = "0.2.0-alpha.21"
 dependencies = [
  "corvette-domain",
  "corvette-security",
@@ -567,7 +575,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-media"
-version = "0.2.0-alpha.20"
+version = "0.2.0-alpha.21"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -588,7 +596,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-nvr"
-version = "0.2.0-alpha.20"
+version = "0.2.0-alpha.21"
 dependencies = [
  "base64 0.23.1",
  "corvette-api",
@@ -605,6 +613,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "image",
  "memmap2",
  "rcgen",
  "rusqlite",
@@ -623,7 +632,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-reqcheck"
-version = "0.2.0-alpha.20"
+version = "0.2.0-alpha.21"
 dependencies = [
  "tempfile",
  "thiserror",
@@ -631,7 +640,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-runtime"
-version = "0.2.0-alpha.20"
+version = "0.2.0-alpha.21"
 dependencies = [
  "corvette-domain",
  "sysinfo",
@@ -644,7 +653,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-security"
-version = "0.2.0-alpha.20"
+version = "0.2.0-alpha.21"
 dependencies = [
  "argon2",
  "corvette-domain",
@@ -658,7 +667,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-storage"
-version = "0.2.0-alpha.20"
+version = "0.2.0-alpha.21"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -682,7 +691,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-tracking"
-version = "0.2.0-alpha.20"
+version = "0.2.0-alpha.21"
 dependencies = [
  "corvette-domain",
  "criterion",
@@ -1487,6 +1496,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "image"
+version = "0.25.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
+dependencies = [
+ "bytemuck",
+ "byteorder-lite",
+ "moxcms",
+ "num-traits",
+ "zune-core",
+ "zune-jpeg",
+]
+
+[[package]]
 name = "image-webp"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1827,6 +1850,16 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "moxcms"
+version = "0.8.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c43bc72de2af4ccf9054523f29f90a5d5358c7fa55b10cbed92de2208ba71191"
+dependencies = [
+ "num-traits",
+ "pxfm",
 ]
 
 [[package]]
@@ -2213,6 +2246,12 @@ dependencies = [
  "regex-syntax",
  "unarray",
 ]
+
+[[package]]
+name = "pxfm"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "26c301690eb006f320690710c034b16ae9951e083276b5c0adc6dce26be3d1ae"
 
 [[package]]
 name = "quick-error"
@@ -3985,3 +4024,18 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zune-core"
+version = "0.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a0c9618cb48dd637f299644aee840956c4e0a4c758e53740bed4f0a780c595a"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e39092388c778273591853da532df6a144145767ed5e4f7ab7c909e1bd59ca15"
+dependencies = [
+ "zune-core",
+]

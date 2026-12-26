@@ -165,6 +165,7 @@ pub struct Catalog {
     cameras: HashMap<String, Arc<Camera>>,
     started: Instant,
     recordings: Option<Arc<StorageDb>>,
+    images: Option<crate::snapshots::Images>,
     reviews: broadcast::Sender<(CameraId, String)>,
 }
 
@@ -174,6 +175,7 @@ impl Default for Catalog {
             cameras: HashMap::new(),
             started: Instant::now(),
             recordings: None,
+            images: None,
             reviews: broadcast::channel(32).0,
         }
     }
@@ -219,8 +221,13 @@ impl Catalog {
         })
     }
 
-    pub fn attach_recordings(&mut self, index: Arc<StorageDb>) {
+    pub fn attach_recordings(&mut self, index: Arc<StorageDb>, root: std::path::PathBuf) {
+        self.images = Some(crate::snapshots::Images::new(index.clone(), root));
         self.recordings = Some(index);
+    }
+
+    pub(crate) fn images(&self) -> Option<&crate::snapshots::Images> {
+        self.images.as_ref()
     }
 
     fn camera(&self, id: &CameraId) -> Result<&Arc<Camera>, StatusCode> {
@@ -302,6 +309,7 @@ impl Catalog {
             cameras,
             started: self.started,
             recordings: self.recordings.clone(),
+            images: self.images.clone(),
             reviews: self.reviews.clone(),
         }
     }

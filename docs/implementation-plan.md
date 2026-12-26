@@ -729,6 +729,14 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   cover expiry, quota and failed publication. The authorised, bounded JPEG
   renderer remains open. See the PR for exact-head gates and merge status.
 
+- [PR #211: Scoped object snapshot renderer](https://github.com/luizbon/corvette-nvr/pull/211)
+  completes the implementation of [#65](https://github.com/luizbon/corvette-nvr/issues/65)
+  (`REQ-REC-004`) after #208 and #210. [Serve fixtures](../bins/corvette-nvr/tests/serve/snapshots.rs)
+  check grants, limits, `X-Frame-Time` and that rendering writes nothing.
+  [Pixel tests](../crates/corvette-api/src/render.rs) cover crop, scale, box and
+  timestamp. A failed image cleanup no longer fails a recording retry. See the
+  PR and issue for exact-head gates and `v0.2.0-alpha.21` evidence.
+
 ## After M2
 
 - **M3:** Build on #26 with session hardening and auditing. Use tracked events for review aggregation, complete MQTT parity and add notifications. Add previews, exports, cases, media reconciliation, WebRTC and Birdseye. Verify Home Assistant contracts and that referenced recordings survive retention.

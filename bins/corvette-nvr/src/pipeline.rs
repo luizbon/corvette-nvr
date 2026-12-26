@@ -222,7 +222,7 @@ impl Cameras {
             .transpose()
             .map_err(|_| "cannot open recording storage")?;
         if let Some(store) = &archive {
-            catalog.attach_recordings(store.db.clone());
+            catalog.attach_recordings(store.db.clone(), store.root.clone());
         }
         let catalog = Arc::new(catalog);
         let mut inputs = BTreeMap::new();

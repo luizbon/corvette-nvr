@@ -245,21 +245,25 @@ impl Activity {
         while self.inbox.try_recv().is_ok() {}
     }
 
+    /// Call when a packet arrives, after closing the segment it ended.
+    pub(super) fn follow(&mut self, video: &Arc<VideoStream>) {
+        let video = Arc::downgrade(video);
+        if self
+            .recording_source
+            .as_ref()
+            .is_some_and(|old| !old.ptr_eq(&video))
+        {
+            self.invalidate();
+        }
+        self.recording_source = Some(video);
+    }
+
     pub(super) fn close(
         &mut self,
         span: SampleSpan,
         row: NewRecordingSegment,
     ) -> NewRecordingSegment {
         self.collect();
-        if self.independent
-            && self
-                .recording_source
-                .as_ref()
-                .is_some_and(|old| !old.ptr_eq(&span.video))
-        {
-            self.invalidate();
-        }
-        self.recording_source = Some(span.video.clone());
         let mut closed = Closed {
             span,
             row,

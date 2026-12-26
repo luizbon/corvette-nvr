@@ -1,6 +1,7 @@
 //! One row per clean image. The row is committed before the file appears and
 //! removed after it is gone, so a crash can never leave an unindexed image.
 //! Readers must tolerate a row without a file.
+use super::events::scope;
 use crate::{
     RetentionConfig, StorageDb, StorageError,
     retention::SECONDS_PER_DAY,
@@ -62,25 +63,36 @@ impl StorageDb {
         camera: &CameraId,
         object: &CameraId,
     ) -> Result<Option<FrameInfo>, StorageError> {
+        let found = self.find_snapshot(object, &[camera.to_string()])?;
+        Ok(found.map(|(_, info)| info))
+    }
+
+    /// Resolve an opaque object ID within the granted cameras only. An image
+    /// elsewhere is indistinguishable from an unknown one.
+    pub fn find_snapshot(
+        &self,
+        object: &CameraId,
+        cameras: &[String],
+    ) -> Result<Option<(CameraId, FrameInfo)>, StorageError> {
         let row = self
             .connection()
             .prepare_cached(
-                "SELECT time_us,score,x0,y0,x1,y1 FROM object_snapshots
-                 WHERE camera=?1 AND object_id=?2",
+                "SELECT camera,time_us,score,x0,y0,x1,y1 FROM object_snapshots
+                 WHERE object_id=?1 AND camera IN (SELECT value FROM json_each(?2))",
             )?
-            .query_row([camera.as_str(), object.as_str()], |row| {
-                let edges = [row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?];
-                Ok((row.get(0)?, row.get(1)?, edges))
+            .query_row([object.as_str(), &scope(cameras)?], |row| {
+                let edges = [row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?];
+                Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?, edges))
             })
             .optional()?;
-        row.map(|(time_us, score, edges)| {
-            let bbox = BoundingBox::checked(edges)
-                .map_err(|_| StorageError::InvalidConfig("stored snapshot".into()))?;
-            Ok(FrameInfo {
+        row.map(|(camera, time_us, score, edges)| {
+            let invalid = || StorageError::InvalidConfig("stored snapshot".into());
+            let info = FrameInfo {
                 time_us,
                 score,
-                bbox,
-            })
+                bbox: BoundingBox::checked(edges).map_err(|_| invalid())?,
+            };
+            Ok((CameraId::new(&camera).map_err(|_| invalid())?, info))
         })
         .transpose()
     }
@@ -211,6 +223,24 @@ mod tests {
         fs::write(root.join("door/door-b-clean.webp"), b"old").expect("conflict");
         assert!(db.publish_snapshot(root, &best("door", "b", 5)).is_err());
         assert_eq!(db.snapshot(&id("door"), &id("b")).expect("index"), None);
+    }
+
+    // @REQ-REC-004 @REQ-SEC-006
+    #[test]
+    fn lookup_never_leaves_the_granted_cameras() {
+        let dir = tempfile::tempdir().expect("root");
+        let db = StorageDb::open_in_memory().expect("db");
+        let image = best("door", "a", 5);
+        db.publish_snapshot(dir.path(), &image).expect("publish");
+        let find = |object: &str, cameras: &[&str]| {
+            let cameras: Vec<_> = cameras.iter().map(ToString::to_string).collect();
+            db.find_snapshot(&id(object), &cameras).expect("lookup")
+        };
+        let found = Some((id("door"), image.info().expect("frame")));
+        assert_eq!(find("a", &["yard", "door"]), found);
+        assert_eq!(find("a", &["yard"]), None);
+        assert_eq!(find("a", &[]), None);
+        assert_eq!(find("b", &["door"]), None);
     }
 
     // @REQ-REC-004 @REQ-REC-002

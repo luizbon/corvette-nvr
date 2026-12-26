@@ -4,7 +4,7 @@ use crate::{
     segment_file::{camera_dir, stage},
 };
 use corvette_domain::{BoundingBox, CameraId};
-use image_webp::{ColorType, EncoderParams, WebPEncoder};
+use image_webp::{ColorType, EncoderParams, WebPDecoder, WebPEncoder};
 use std::{fs, io, path::Path, sync::Arc};
 
 /// The winning observation, for the caller's event index, not a disk sidecar.
@@ -36,6 +36,58 @@ impl Candidate {
             .encode(&self.rgb, self.width, self.height, ColorType::Rgb8)
             .map_err(io::Error::other)
     }
+}
+
+/// RGB8 bytes of an accepted picture size.
+fn rgb_len((width, height): (u32, u32)) -> Option<usize> {
+    let valid =
+        matches!((width, height), (1..=4096, 1..=4096)) && (width * height) as usize <= MAX_PIXELS;
+    valid.then(|| (width * height * 3) as usize)
+}
+
+/// A stored clean image, tightly packed RGB8.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Picture {
+    pub size: (u32, u32),
+    pub rgb: Vec<u8>,
+}
+
+/// An image can expire between its index lookup and any later step.
+fn present<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Blocking. None when the image has expired or was never completed. The size
+/// is checked before any pixel buffer is allocated.
+pub fn open(
+    root: &Path,
+    camera: &CameraId,
+    object: &CameraId,
+) -> Result<Option<Picture>, StorageError> {
+    let path = camera_dir(root, camera)?.join(file_name(camera, object));
+    let invalid = || StorageError::InvalidConfig("invalid stored snapshot".into());
+    let Some(info) = present(fs::symlink_metadata(&path))? else {
+        return Ok(None);
+    };
+    if !info.is_file() {
+        return Err(invalid());
+    }
+    let Some(file) = present(fs::File::open(&path))? else {
+        return Ok(None);
+    };
+    let mut decoder = WebPDecoder::new(io::BufReader::new(file)).map_err(|_| invalid())?;
+    let size = decoder.dimensions();
+    // An alpha channel needs a larger buffer than the clean RGB we store.
+    let length = rgb_len(size)
+        .filter(|length| decoder.output_buffer_size() == Some(*length))
+        .ok_or_else(invalid)?;
+    let mut rgb = vec![0; length];
+    decoder.read_image(&mut rgb).map_err(|_| invalid())?;
+    Ok(Some(Picture { size, rgb }))
 }
 
 pub(crate) fn file_name(camera: &CameraId, object: &CameraId) -> String {
@@ -91,10 +143,7 @@ impl BestSnapshot {
                 "invalid snapshot observation".into(),
             ));
         }
-        if !matches!((width, height), (1..=4096, 1..=4096))
-            || (width * height) as usize > MAX_PIXELS
-            || rgb.len() != (width * height * 3) as usize
-        {
+        if rgb_len((width, height)) != Some(rgb.len()) {
             return Err(StorageError::InvalidConfig(
                 "invalid snapshot RGB frame".into(),
             ));

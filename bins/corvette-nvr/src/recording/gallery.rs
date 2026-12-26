@@ -421,6 +421,46 @@ mod tests {
         assert_eq!(large.bytes.available_permits(), MAX_PIXELS * 3 * 2);
     }
 
+    // @REQ-REC-004 @REQ-REC-001
+    #[tokio::test]
+    async fn an_image_that_cannot_be_removed_does_not_fail_recording_cleanup() {
+        let root = tempfile::tempdir().expect("root");
+        let store = archive(root.path(), MIN_CHARGE);
+        let (mut shots, _lease) = capture(root.path(), &store).await;
+        assert!(shots.keep(see(&shots, &[("a", 0.5)]), 0, &image(4, 2)));
+        let held = shots.objects.remove(&id("a")).expect("held");
+        store
+            .db
+            .publish_snapshot(&store.root, &held.best)
+            .expect("expired image");
+        let file = root.path().join("recordings/door/door-a-clean.webp");
+        std::fs::remove_file(&file).expect("remove");
+        std::fs::create_dir(&file).expect("obstacle");
+        let config = CorvetteConfig::from_yaml_str("cameras: {}").expect("config");
+        let recording = super::super::Recording::recover(
+            store.clone(),
+            id("door"),
+            &config.defaults.record,
+            &config.storage,
+            None,
+        )
+        .expect("recorder");
+        recording.reap().await.expect("recording cleanup");
+        assert!(
+            store
+                .db
+                .snapshot(&id("door"), &id("a"))
+                .expect("index")
+                .is_some()
+        );
+        std::fs::remove_dir(&file).expect("clear");
+        recording.reap().await.expect("cleanup");
+        assert_eq!(
+            store.db.snapshot(&id("door"), &id("a")).expect("index"),
+            None
+        );
+    }
+
     // @REQ-REC-004
     #[test]
     fn teardown_without_a_runtime_drops_the_frame() {

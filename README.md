@@ -358,8 +358,24 @@ the stream ends. This is on by default for those cameras; set
   free space is below 256 MiB. Emergency cleanup does not delete images early.
 - A crash loses unpublished frames and can leave an index row without a file.
 
-There is no HTTP route for these images yet: `/api/events/<id>/snapshot.jpg`
-with camera grants and bounded rendering is separate work in #65.
+`GET /api/events/<id>/snapshot.jpg` renders a stored image as JPEG, using the
+object ID from the `events` subscription. It needs a session with a grant for
+that camera. Unknown, expired and ungranted IDs all return 404.
+
+| Query | Effect |
+| --- | --- |
+| `bounding_box=1` (or `bbox`) | Draw the stored object box |
+| `timestamp=1` | Draw the frame time in UTC at the bottom left |
+| `crop=1` | Crop to the object plus a tenth of its size on each side |
+| `height` (or `h`) | Scale to this height, capped at 1080 and at 1,920 pixels wide |
+| `quality` | JPEG quality, default 70, capped at 95 |
+
+Flags accept `0` or `1`. Zero, malformed, repeated or unknown parameters return
+400. `X-Frame-Time` is the frame's Unix time in seconds, from the stream's
+receive-time clock. Nothing rendered is stored. One image renders at a time
+across all accounts; a request returns 503 after waiting five seconds. Images
+appear only once an object has left. Like existing recordings, they stay
+available to granted accounts during a privacy hold.
 
 #### INT8 color crops
 
@@ -659,10 +675,10 @@ viewer, remove the YAML entry and restart; securely retire the verifier before
 reusing that name. `guest: []` permits login but no camera access.
 
 Viewers can read the filtered configuration, stats, events and recording
-metadata, watch permitted live video, manage their own favorites, subscribe
+metadata, fetch object snapshots, watch permitted live video, manage their own favorites, subscribe
 to authorized topics and log out. They cannot change
 settings, delete recordings or start Media Sync. Unclassified routes, including
-as-yet unimplemented snapshot, stream and export downloads, are denied to
+as-yet unimplemented stream and export downloads, are denied to
 viewers (403). This does not create those media or administrative services.
 
 ## Embedded live dashboard

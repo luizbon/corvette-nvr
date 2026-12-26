@@ -49,7 +49,7 @@ impl EventWindow {
     }
 }
 
-fn scope(cameras: &[String]) -> Result<String, StorageError> {
+pub(super) fn scope(cameras: &[String]) -> Result<String, StorageError> {
     serde_json::to_string(cameras).map_err(|_| StorageError::InvalidConfig("camera list".into()))
 }
 

@@ -80,7 +80,6 @@ pub struct SegmentRecorder {
     buffered_bytes: usize,
     start_us: i64,
     last_us: i64,
-    last_duration: i64,
     // Keep the published identity if syncing the directory fails.
     published: Option<NewRecordingSegment>,
 }
@@ -113,7 +112,6 @@ impl SegmentRecorder {
             buffered_bytes: 0,
             start_us: 0,
             last_us: 0,
-            last_duration: 0,
             published: None,
         })
     }
@@ -226,7 +224,6 @@ impl SegmentRecorder {
             is_keyframe: packet.is_keyframe,
             payload: packet.payload.clone(),
         });
-        self.last_duration = i64::from(duration);
         self.last_us = packet.pts_us;
         self.buffered_bytes += packet.payload.len();
         Ok(rotated)
@@ -249,7 +246,6 @@ impl SegmentRecorder {
         let duration = sample_duration(self.last_us, packet.pts_us, self.cfg.timescale);
         if let Some(previous) = self.samples.last_mut() {
             previous.duration = duration;
-            self.last_duration = i64::from(duration);
         }
         let at_target = packet.is_keyframe && elapsed >= self.cfg.segment_duration_us;
         if at_target
@@ -328,6 +324,7 @@ mod tests {
         }
     }
 
+    // @REQ-REC-002
     #[test]
     fn absolute_span_stops_at_the_last_sample() {
         let video = video(1_000_000);
@@ -337,6 +334,7 @@ mod tests {
         );
     }
 
+    // @REQ-REC-002
     #[test]
     fn absolute_span_rejects_missing_and_overflowing_clocks() {
         assert_eq!(absolute_span(&video(0), 0, 1), None);

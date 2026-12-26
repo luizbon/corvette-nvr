@@ -21,7 +21,9 @@ pub use catalog::{Catalog, DecodeStats, HealthFeed};
 mod identity;
 mod limits;
 mod live;
+mod render;
 mod sessions;
+mod snapshots;
 mod ui;
 mod ws;
 
