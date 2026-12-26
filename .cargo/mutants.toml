@@ -5,4 +5,8 @@ exclude_re = [
   "log_worker_exit",
 ]
 timeout_multiplier = 3.0
+# Fast baselines must not cut off tests before their own deadlines report a failure.
+minimum_test_timeout = 300
+profile = "mutants"
+test_tool = "nextest"
 all_features = true

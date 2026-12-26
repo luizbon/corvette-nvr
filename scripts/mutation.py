@@ -1,6 +1,7 @@
 """Run cargo-mutants for whole changed functions and reviewed indirect paths."""
 import argparse
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -46,6 +47,12 @@ def output(*args):
     return subprocess.check_output(args, text=True)
 
 
+def limits(cpus):
+    """Two mutants at a time on about half the CPUs. More only adds contention."""
+    half = max(1, cpus // 2)
+    return ['--jobs', '2', '--jobserver-tasks', str(half)], str(max(1, half // 2))
+
+
 def selection_diff(selected):
     """Mark selected source lines for --in-diff (no source files are modified)."""
     lines = defaultdict(set)
@@ -89,7 +96,10 @@ def main():
         for name in sorted({scope(m) for m in selected}):
             print(name, flush=True)
         if not args.list:
-            raise SystemExit(subprocess.call([*cargo, '--test-workspace', 'true', '--jobs', '4']))
+            jobs, threads = limits(os.cpu_count() or 1)
+            raise SystemExit(subprocess.call(
+                ['nice', '-n', '10', *cargo, '--test-workspace', 'true', *jobs],
+                env={'NEXTEST_TEST_THREADS': threads, **os.environ}))
 
 
 if __name__ == '__main__':
