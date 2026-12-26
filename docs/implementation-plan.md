@@ -736,6 +736,12 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   against its serial run. Live busy skips, decode drops and recording continuity
   under load remain open. See the PR for measurements, gates and merge status.
 
+- [PR #214: Resume Eco decoding only at a keyframe](https://github.com/luizbon/corvette-nvr/pull/214)
+  completes [#36](https://github.com/luizbon/corvette-nvr/issues/36) (`REQ-ING-002`).
+  A detection finishing after the motion window no longer restarts decoding on
+  inter-frames whose references were skipped. A live-worker regression covers the
+  late result, the wait and the track-driven burst. Field qualification stays in #170.
+
 ## After M2
 
 - **M3:** Build on #26 with session hardening and auditing. Use tracked events for review aggregation, complete MQTT parity and add notifications. Add previews, exports, cases, media reconciliation, WebRTC and Birdseye. Verify Home Assistant contracts and that referenced recordings survive retention.

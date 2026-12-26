@@ -640,6 +640,8 @@ pub(crate) fn diagnostic(out: &mut impl std::io::Write) {
         if !boxes.is_empty() {
             schedule.motion(1_000_000);
         }
+        // The pair's second keyframe restores the reference skipped above.
+        schedule.decode(1_000_000, true, false);
         let burst = schedule.decode(1_100_000, false, false);
         let cooled = schedule.decode(6_000_000, false, false);
         let _ = writeln!(

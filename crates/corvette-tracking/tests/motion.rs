@@ -67,17 +67,22 @@ fn keyframes_burst_track_renewal_and_exact_cooldown() {
     assert!(clock.decode(0, true, false));
     assert!(clock.sample(0));
     assert!(!clock.decode(1, false, false));
+    // Neither motion nor a track can restore the skipped reference.
     clock.motion(0);
+    assert!(!clock.decode(1, false, false));
+    assert!(!clock.decode(1, false, true));
+    assert!(clock.decode(1, true, false));
     assert!(clock.decode(1, false, false));
     assert!(!clock.sample(199_999));
     assert!(clock.sample(200_000));
-    assert!(clock.decode(4_999_999, false, false));
-    assert!(!clock.decode(5_000_000, false, false));
+    assert!(clock.decode(5_000_000, false, false));
+    assert!(!clock.decode(5_000_001, false, false));
     assert!(clock.decode(6_000_000, true, true));
     assert!(clock.decode(7_000_000, false, true));
     assert!(clock.decode(11_999_999, false, false));
     assert!(!clock.decode(12_000_000, false, false));
-    assert!(Schedule::new(false, 1).decode(0, false, false));
+    let mut full = Schedule::new(false, 1);
+    assert!(full.decode(0, false, false) && full.decode(60_000_000, false, false));
 }
 
 // @REQ-MOT-001

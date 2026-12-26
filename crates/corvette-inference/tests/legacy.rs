@@ -138,6 +138,11 @@ fn int8_track_requests_crops_and_interframes_until_expiry_and_cooldown() {
             .len()
     };
     assert_eq!(tick(&mut feedback, &image), 0);
+    assert!(
+        !feedback.decode(100_000, false),
+        "its reference was skipped"
+    );
+    assert!(feedback.decode(100_000, true));
     assert!(feedback.decode(200_000, false));
     assert_eq!(
         feedback.regions((8, 8), (1, 1), &[]),

@@ -116,7 +116,9 @@ The CPU worker reads progressive, non-reordered 8-bit H.264/H.265 pictures
 up to 4096×2304 and emits tightly packed visible luma. The example shows the
 native motion defaults. `EcoLegacy` forces keyframe-only idle decode; other
 tiers honour `eco_keyframe_idle`. A motion box renews five seconds of burst
-using media time. Burst or non-Eco mode decodes all reference pictures and
+using media time. After skipping an inter-frame, decoding resumes only at the
+next keyframe, even if a detection finishes in between. Burst or non-Eco mode
+decodes all reference pictures and
 samples at most once per `detect_fps` time slot. A change between keyframes
 can be missed in idle mode. The host profile limits concurrent CPU work to
 one decode on EcoLegacy, two on Balanced and 2–16 on HighThroughput.

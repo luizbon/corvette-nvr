@@ -3,6 +3,7 @@ pub struct Schedule {
     eco: bool,
     fps: u8,
     until: i64,
+    broken: bool,
     origin: Option<i64>,
     last_slot: Option<i128>,
 }
@@ -12,18 +13,21 @@ impl Schedule {
             eco,
             fps,
             until: i64::MIN,
+            broken: false,
             origin: None,
             last_slot: None,
         }
     }
 
-    /// Demand renews the same five-second window as motion. If the last
-    /// inter-frame was skipped the decoder must still wait for a new keyframe.
+    /// Demand renews the same five-second window as motion. After skipping an
+    /// inter-frame, later ones lack a reference: wait for the next keyframe.
     pub fn decode(&mut self, pts: i64, keyframe: bool, track: bool) -> bool {
         if track {
             self.motion(pts);
         }
-        !self.eco || keyframe || pts < self.until
+        let decode = keyframe || !self.broken && (!self.eco || pts < self.until);
+        self.broken = !decode;
+        decode
     }
 
     pub fn motion(&mut self, pts: i64) {

@@ -278,6 +278,64 @@ mod tests {
         }
     }
 
+    // @REQ-ING-002
+    #[tokio::test]
+    async fn late_detection_waits_for_a_keyframe_then_keeps_decoding() {
+        let (release, hold) = mpsc::channel();
+        let (mut plan, bus, mut rx) = setup(Box::new(move |_, _, _| {
+            Ok(hold.recv_timeout(Duration::from_secs(5)).expect("released"))
+        }));
+        let filter = corvette_tracking::Filter::new(0.0..=1., 0.0..=f32::MAX, 0.5).expect("filter");
+        plan.tracker = Some(
+            corvette_tracking::TrackerPolicy::new(
+                4,
+                2,
+                filter,
+                Default::default(),
+                Default::default(),
+                None,
+            )
+            .expect("tracker"),
+        );
+        let task = tokio::spawn(plan.run(bus.subscribe_decode().expect("queue"), None));
+        let video = source();
+        let inter = |second: i64| {
+            let nal = STANDARD.decode("QZo4CXlg").expect("p");
+            let mut payload = (nal.len() as u32).to_be_bytes().to_vec();
+            payload.extend(nal);
+            bus.publish(Arc::new(EncodedPacket {
+                camera_id: bus.camera_id().clone(),
+                role: StreamRole::Detect,
+                codec: MediaCodec::H264,
+                video: Some(video.clone()),
+                pts_us: second * 1_000_000,
+                dts_us: second * 1_000_000,
+                is_keyframe: false,
+                payload: payload.into(),
+            }));
+        };
+        send(&bus, &video, 0);
+        send(&bus, &video, 1);
+        wait(&mut rx, |s| s.motion == 1).await;
+        // The five-second motion window ends while the model is still busy.
+        inter(7);
+        wait(&mut rx, |s| s.skipped == 1).await;
+        release.send(rows(1)).expect("late result");
+        wait(&mut rx, |s| s.inference_runs == 1).await;
+        // The new track wants every frame, but this one's reference was skipped.
+        inter(8);
+        let stats = wait(&mut rx, |s| s.skipped + s.inter_frames == 2).await;
+        assert_eq!((stats.skipped, stats.inter_frames), (2, 0));
+        send(&bus, &video, 9);
+        wait(&mut rx, |s| s.keyframe_frames == 3).await;
+        inter(10);
+        let stats = wait(&mut rx, |s| s.skipped + s.inter_frames == 3).await;
+        assert_eq!((stats.skipped, stats.inter_frames), (2, 1));
+        assert_eq!((stats.errors, stats.dropped), (0, 0));
+        task.abort();
+        drop(release);
+    }
+
     fn crop(pts_us: i64, left: usize) -> Crop {
         let frame = corvette_media::decode::Luma {
             camera_id: CameraId::new("door").expect("id"),
