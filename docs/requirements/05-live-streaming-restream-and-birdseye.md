@@ -39,7 +39,7 @@
 ## REQ-STR-003: Native WebRTC Live Streaming & Two-Way Audio Talkback
 
 - **Priority:** `P1`
-- **Milestone:** `M3`
+- **Milestone:** `M8`
 - **Labels:** `domain:streaming`, `compat:frigate`
 - **Upstream Reference:** `go2rtc` WebRTC & two-way audio (`docs/docs/configuration/live.md`)
 - **Elastic Hardware Behaviour:** Relays RTP video/audio packets directly into WebRTC DTLS/SRTP sessions without re-encoding, supporting sub-second latency even on low-power servers.
@@ -54,7 +54,7 @@
 ## REQ-STR-004: Low-Bandwidth MJPEG & Adaptive Sub-Stream Live Mode
 
 - **Priority:** `P2`
-- **Milestone:** `M4`
+- **Milestone:** `M8`
 - **Labels:** `domain:streaming`, `compat:frigate`, `compat:legacy-hw`
 - **Upstream Reference:** `frigate/output/camera.py` (`jsmpeg`/MJPEG fallback & Live dashboard grid)
 - **Elastic Hardware Behaviour:** Automatically selects low-resolution `detect` sub-streams for multi-camera grid tiles and switches to high-resolution main streams only when enlarged, preserving bandwidth and legacy browser/device decoding budgets.
@@ -84,7 +84,7 @@
 ## REQ-STR-006: Birdseye Composite Mosaic View & RTSP Output
 
 - **Priority:** `P2`
-- **Milestone:** `M3`
+- **Milestone:** `M8`
 - **Labels:** `domain:streaming`, `compat:frigate`, `compat:legacy-hw`
 - **Upstream Reference:** `frigate/output/birdseye.py` & `frigate/config/camera/birdseye.py`
 - **Elastic Hardware Behaviour:** Composes active cameras dynamically (`continuous`, `motion`, `objects` modes) at configurable resolution/FPS and skips compositing entirely when no clients are viewing and RTSP output is disabled.

@@ -1,6 +1,6 @@
 # Corvette NVR
 
-A high-efficiency, security-first **Network Video Recorder (NVR)** and real-time local AI video analytics platform written in **Rust**, designed as an integration-compatible, single-binary re-implementation of [Frigate NVR](https://github.com/blakeblackshear/frigate) (`v0.18.4` parity).
+A high-efficiency, security-first **Network Video Recorder (NVR)** and real-time local AI video analytics platform written in **Rust**, designed to replace [Frigate NVR](https://github.com/blakeblackshear/frigate) on the owner's cameras with one binary. Full Frigate feature parity is not the goal; see the [roadmap](docs/roadmap.md) for what works today and what comes next.
 
 Corvette NVR is engineered to run reliably on **10+ year-old legacy hardware** (pre-AVX2 x86_64, low-RAM SBCs, spinning HDDs) while scaling seamlessly to **modern high-throughput multi-GPU/NPU servers**.
 
@@ -214,8 +214,8 @@ region planning.
 All timings are wall-clock microseconds, not CPU time. Compare the first
 and subsequent `inference_us` readings on an isolated input to distinguish cold
 and warm inference.
-A privacy hold clears these readings. The live path updates local tracking,
-but does not generate an object journal, MQTT object events or alerts.
+A privacy hold clears these readings. With recording enabled, confirmed objects
+are written to the [object timeline](#optional-cpu-decoding). Nothing generates alerts yet.
 
 Optional native camera `masks` (at the same level as `motion`):
 
@@ -836,7 +836,8 @@ Each camera has a 32-entry queue; lag closes the socket rather than silently
 skipping entries. Unsubscribing or reconnecting gives no replay. A privacy
 hold invalidates queued events for that generation, even after resume.
 A display-only visibility hint is not a hold. Neither transport can recall
-bytes already sent. The live analysis worker does not yet generate events.
+bytes already sent. Live MobileNet analysis generates these events when
+recording is enabled.
 
 ## Local camera privacy
 
@@ -1205,6 +1206,7 @@ tree. The full selection is still required on the final head.
 
 ## Documentation
 
+- [Roadmap](docs/roadmap.md)
 - [Architecture Specification](docs/architecture.md)
 - [Requirements Specification & Schema](docs/requirements/README.md)
 - [Requirements Traceability Matrix](docs/requirements/traceability-matrix.md)

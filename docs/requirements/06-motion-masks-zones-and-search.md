@@ -23,8 +23,8 @@
 
 ## REQ-MOT-002: Named Polygon Motion Masks & Object Filter Masks
 
-- **Priority:** `P0`
-- **Milestone:** `M2`
+- **Priority:** `P2`
+- **Milestone:** `M4`
 - **Labels:** `domain:motion`, `compat:frigate`
 - **Upstream Reference:** `frigate/config/camera/mask.py` (`v0.18` `enabled` & `friendly_name` masks)
 - **Elastic Hardware Behaviour:** Rasterises polygon motion masks once into a compact bitmask/byte-mask per resolution change so per-frame masking is a single SIMD bitwise AND.
@@ -54,7 +54,7 @@
 ## REQ-MOT-004: Historical Motion Search & Heatmap Grid Filter
 
 - **Priority:** `P2`
-- **Milestone:** `M4`
+- **Milestone:** `M8`
 - **Labels:** `domain:motion`, `compat:frigate`
 - **Upstream Reference:** `frigate/jobs/motion_search.py` & `frigate/api/motion_search.py` (`v0.18` Motion Search)
 - **Elastic Hardware Behaviour:** Uses compact indexed motion-grid summaries (`REQ-MOT-005`) for instant DB-level region queries on `EcoLegacy` hosts, falling back to throttled decode-assisted fine search only for unindexed ranges.
@@ -69,7 +69,7 @@
 ## REQ-MOT-005: Motion-Only Preview Clips & Compact Motion-Grid Indexing
 
 - **Priority:** `P2`
-- **Milestone:** `M4`
+- **Milestone:** `M8`
 - **Labels:** `domain:motion`, `compat:frigate`, `performance`
 - **Upstream Reference:** `v0.18` motion previews & `frigate/jobs/motion_search_decode.py`
 - **Elastic Hardware Behaviour:** Stores motion activity as compact bit-packed spatial grids alongside recording segments (bytes per minute) so historical region queries require negligible disk and RAM.

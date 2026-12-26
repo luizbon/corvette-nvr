@@ -105,8 +105,8 @@
 
 ## REQ-INT-007: Separate Corvette Home Assistant integration
 
-- **Priority:** `P0`
-- **Milestone:** `M3`
+- **Priority:** `P2`
+- **Milestone:** `M8`
 - **Labels:** `domain:integrations`, `security`
 - **Upstream Reference:** Corvette-specific [Home Assistant companion and native MQTT contract](../home-assistant.md).
 - **Elastic Hardware Behaviour:** Run on HA, reuse HA MQTT and selected entity change listeners, share one refresh timer and bound event replay memory. No new camera sessions, decoding or physical device polling.

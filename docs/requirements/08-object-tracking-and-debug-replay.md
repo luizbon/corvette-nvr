@@ -69,7 +69,7 @@
 ## REQ-TRK-005: Virtual Debug Replay Camera
 
 - **Priority:** `P1`
-- **Milestone:** `M2`
+- **Milestone:** `M4`
 - **Labels:** `domain:tracking`, `compat:frigate`
 - **Upstream Reference:** `frigate/debug_replay.py` & `frigate/api/debug_replay.py` (`v0.18` Debug Replay)
 - **Elastic Hardware Behaviour:** Replays a recorded clip through the live motion and object detection pipeline in an isolated virtual camera context without duplicating physical camera streams.

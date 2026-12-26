@@ -1,5 +1,8 @@
 # M2 — Motion, object detection and tracking
 
+> **Historical plan.** The [roadmap](roadmap.md) replaced the remaining sequence
+> and milestone scope on 2026-12-27. The design and safety rules below still apply.
+
 **Outcome:** An operator enables detection on a camera, sees a confirmed object enter a zone, and retrieves its ordered history, pre-event recording and snapshot. Replaying the same input explains that result without generating another production event. Recording and live viewing still work when analytics are slow, unavailable or disabled.
 
 [M2 on GitHub](https://github.com/luizbon/corvette-nvr/milestone/3) has **19 requirements**: the original 17 plus the [privacy hold](requirements/04-video-ingestion-and-decoding.md#req-ing-006-per-camera-privacy-hold-and-safe-resume) and [privacy-aware Live](https://github.com/luizbon/corvette-nvr/issues/123). The [requirements matrix](requirements/traceability-matrix.md) defines scope; a PR below is a proposed review boundary, not a claim of delivery. Work sequentially under the [PR workflow](../AGENTS.md#required-github-pr-workflow). Split large adapter families into follow-ups rather than closing an issue on partial coverage.

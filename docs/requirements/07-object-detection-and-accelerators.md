@@ -8,8 +8,8 @@
 
 ## REQ-DET-001: Adaptive Motion/Track Region Cropper & Micro-Batching
 
-- **Priority:** `P0`
-- **Milestone:** `M2`
+- **Priority:** `P2`
+- **Milestone:** `M8`
 - **Labels:** `domain:detection`, `performance`, `compat:frigate`, `compat:legacy-hw`, `scale:high-end`
 - **Upstream Reference:** `frigate/object_detection/util.py` & `frigate/track/object_processing.py`
 - **Elastic Hardware Behaviour:** Extracts tight square/padded regions around motion clusters and active tracks so small objects retain native pixel detail without full-frame downscaling; dispatches single crops immediately on `EcoLegacy` or micro-batches across cameras on `HighThroughput` GPUs.
@@ -23,8 +23,8 @@
 
 ## REQ-DET-002: Primary `ort` (ONNX Runtime) GPU, NPU & CPU Backend
 
-- **Priority:** `P0`
-- **Milestone:** `M2`
+- **Priority:** `P2`
+- **Milestone:** `M8`
 - **Labels:** `domain:detection`, `scale:high-end`, `performance`, `compat:frigate`
 - **Upstream Reference:** `frigate/detectors/plugins/onnx.py`, `tensorrt.py`, `openvino.py`
 - **Elastic Hardware Behaviour:** Supports `ort` execution providers for CUDA/TensorRT (including CUDA Graphs), Apple CoreML/ANE, Intel OpenVINO (CPU/iGPU/Arc/Battlemage/NPU), AMD ROCm, and modern CPU (`AVX2`/`AVX-512`/`NEON`).
@@ -54,7 +54,7 @@
 ## REQ-DET-004: Multi-Architecture Model Output Decoders & Custom Labelmaps
 
 - **Priority:** `P1`
-- **Milestone:** `M2`
+- **Milestone:** `M8`
 - **Labels:** `domain:detection`, `compat:frigate`
 - **Upstream Reference:** `frigate/detectors/detector_config.py` & `docker/main/rootfs/labelmap/`
 - **Elastic Hardware Behaviour:** Decodes MobileDet/SSD, YOLOv4/v7/v8/v9, YOLO-NAS, RF-DETR, and DFINE output tensors with fast NMS using zero-allocation scratch buffers.
@@ -93,3 +93,19 @@
 ### Behavioural Acceptance Criteria
 - **Given** a supported EdgeTPU, Hailo, or RKNN plugin enabled in build/runtime config, **When** the detector initialises against the hardware device, **Then** inference dispatches to the NPU and reports device telemetry.
 - **Given** a build without vendor NPU feature flags enabled, **When** compiled on standard Linux/macOS hosts, **Then** zero proprietary NPU SDKs are required to build or run Corvette NVR.
+
+---
+
+## REQ-DET-007: Qualified Live CPU Detection Engine
+
+- **Priority:** `P0`
+- **Milestone:** `M2`
+- **Labels:** `domain:detection`, `performance`, `security`, `compat:legacy-hw`
+- **Upstream Reference:** `frigate/detectors/plugins/cpu_tfl.py` & `openvino.py`
+- **Elastic Hardware Behaviour:** Compares `tract`, LiteRT and ONNX Runtime on the same model and inputs, then uses the measured choice in `serve`. Object detection on `EcoLegacy` is optional: a host that cannot sustain it still records and can use camera motion events (`REQ-ING-007`).
+- **Security Constraints:** A native C/C++ engine is permitted only behind a narrow adapter, shipped in the release with a pinned hash and licence notices. Never download an engine or model at runtime. Keep model path and tensor shape validation.
+
+### Behavioural Acceptance Criteria
+- **Given** the same model, inputs and CPU limit, **When** the candidate engines run on an x86-64 host and on the old host, **Then** a recorded decision compares detections, warm latency, peak memory, package size and non-AVX2 behaviour, and states how a native crash is kept from stopping recording.
+- **Given** the selected engine and a host that passes qualification, **When** `serve` analyses sustained real motion, **Then** detections come from that engine with zero analysis queue evictions, and busy skips are reported separately.
+- **Given** the engine cannot load, returns an error or is disabled, **When** cameras are recording, **Then** recording and live view continue and the detector state is reported clearly.

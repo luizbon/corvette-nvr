@@ -1,6 +1,6 @@
 # Corvette NVR — Requirements Specification & Schema
 
-This directory is the **Single Source of Truth** for Corvette NVR's functional, performance, hardware-compatibility, and security requirements mapped against upstream Frigate `v0.18.4`.
+This directory is the **Single Source of Truth** for Corvette NVR's functional, performance, hardware-compatibility, and security requirements with upstream Frigate `v0.18.4` as a reference. Listing a requirement does not schedule it; the [roadmap](../roadmap.md) sets the order of work.
 
 Both human reviewers and automated tooling (`corvette-nvr verify-requirements` and `scripts/sync_github_backlog.py`) parse these files directly.
 

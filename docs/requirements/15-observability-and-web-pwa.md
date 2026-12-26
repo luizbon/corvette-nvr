@@ -24,7 +24,7 @@
 ## REQ-UI-002: Redacted Log Viewer, Live Message Inspector & System Notices
 
 - **Priority:** `P1`
-- **Milestone:** `M4`
+- **Milestone:** `M8`
 - **Labels:** `domain:ui`, `compat:frigate`, `security`
 - **Upstream Reference:** `frigate/notices/`, `web/src/pages/Logs.tsx` (`v0.18` Messages tab)
 - **Elastic Hardware Behaviour:** Streams bounded ring-buffered log lines and WS/MQTT diagnostic messages over WebSocket with minimal memory overhead.
@@ -54,7 +54,7 @@
 ## REQ-UI-004: Review Inbox, History Timeline & Detail Lifecycle Stream
 
 - **Priority:** `P0`
-- **Milestone:** `M4`
+- **Milestone:** `M3`
 - **Labels:** `domain:ui`, `compat:frigate`
 - **Upstream Reference:** `web/src/pages/Events.tsx` & `v0.17` Detail Stream + `v0.18` instant snapshot download
 - **Elastic Hardware Behaviour:** Virtualises long timelines and hides rather than unmounts heavy components so older client laptops remain responsive.
@@ -99,7 +99,7 @@
 ## REQ-UI-007: Setup/Add-Camera Wizards, Polygon Mask/Zone Editor & Debug Replay UI
 
 - **Priority:** `P1`
-- **Milestone:** `M4`
+- **Milestone:** `M8`
 - **Labels:** `domain:ui`, `compat:frigate`
 - **Upstream Reference:** `web/src/pages/SetupWizard.tsx`, `Replay.tsx`, `web/src/components/settings/wizard/`
 - **Elastic Hardware Behaviour:** Uses lightweight interactive SVG/Canvas polygon editors overlaid on a single decoded frame snapshot.
@@ -114,7 +114,7 @@
 ## REQ-UI-008: Schema-Driven Hot-Reload Settings UI, Profiles, i18n & Playwright E2E
 
 - **Priority:** `P1`
-- **Milestone:** `M4`
+- **Milestone:** `M8`
 - **Labels:** `domain:ui`, `compat:frigate`
 - **Upstream Reference:** `web/src/pages/Settings.tsx`, `ConfigEditor.tsx`, `web/public/locales/` (`v0.18` full UI config)
 - **Elastic Hardware Behaviour:** Generates form sections dynamically from the backend JSON Schema, keeping bundle size small and strictly typed.

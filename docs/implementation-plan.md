@@ -2,7 +2,7 @@
 
 **First release goal:** Run one `corvette-nvr serve` process, record playable video from four cameras, and let an authenticated user watch permitted cameras in a browser. A stalled camera or slow viewer must not interrupt other recordings.
 
-The long-term goal is a local-first, single-binary Rust NVR and video analytics platform compatible with Frigate v0.18.4 integrations. Preserve compressed video on the recording path, decode only for consumers that need pixels, and load optional AI only on demand. A legacy CPU without AVX2 must remain usable; accelerators improve throughput rather than determine whether recording works.
+The long-term goal is a local-first, single-binary Rust NVR that replaces Frigate on the owner's cameras. The [roadmap](roadmap.md) sets the order of work. Preserve compressed video on the recording path, decode only for consumers that need pixels, and load optional AI only on demand. A legacy CPU without AVX2 must remain usable; accelerators improve throughput rather than determine whether recording works.
 
 For the current priority and deployed baseline, start with the [handoff](handoff.md).
 The backlog counts and original sequence below are historical snapshots.
@@ -23,7 +23,7 @@ Planning snapshot: 2026-12-16, after `0da7f36` (#121). The [GitHub backlog](http
 | M7 Semantic search and GenAI | 0 / 8 | #72, #79–84, #98 |
 | M8 Plugins and external services | 0 / 4 | #55–56, #92–93 |
 
-## M2: next milestone
+## M2: original sequence
 
 [Implementation sequence, acceptance tests and release gates](m2-implementation-plan.md). Start with local privacy holds, then CPU decode and deterministic replay. Detection and tracking must not block recording. Read-only Home Assistant privacy moved forward from M3.
 
@@ -742,18 +742,17 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   inter-frames whose references were skipped. A live-worker regression covers the
   late result, the wait and the track-driven burst. Field qualification stays in #170.
 
-## After M2
+## Next work
 
-- **M3:** Build on #26 with session hardening and auditing. Use tracked events for review aggregation, complete MQTT parity and add notifications. Add previews, exports, cases, media reconciliation, WebRTC and Birdseye. Verify Home Assistant contracts and that referenced recordings survive retention.
-- **M4:** Implement atomic reload and profiles before editable settings. Index motion before historical search. Add telemetry, redacted diagnostics, adaptive live modes, review history and setup tools. Test invalid reload rollback without interrupting recording.
-- **M5:** Deliver discovery and manual PTZ before autotracking. Verify movement suppression and return-to-home against replayable camera responses.
-- **M6:** Bound the enrichment queue and load only enabled models. Add audio, speech, face, plate and classification features plus management UI. Repeat disabled-memory and dynamic activation tests.
-- **M7:** Build permission-filtered embeddings and search before triggers, summaries and chat. Verify camera isolation and explicit opt-in for remote processing.
-- **M8:** Isolate detector plugins behind the IPC contract before vendor adapters. Keep HomeKit and Frigate+ opt-in and independently testable.
+**Roadmap re-evaluation, 2026-12-27.** Adds `REQ-REC-008` (recording playback),
+`REQ-ING-007` (camera motion events) and `REQ-DET-007` (detection engine choice),
+and moves unscheduled hardware and parity work out of M2–M4. This changes planning
+and requirements only, not runtime behaviour. See the [roadmap](roadmap.md) for
+the order of work, decisions and evidence.
 
 For each PR, link the issue and its [acceptance criteria](requirements/README.md), tag tests that actually assert the behaviour, and run focused tests plus `just preflight`. Record reproducible evidence before closing an issue. Keep this plan separate from the machine-parsed requirements and GitHub sync inputs.
 
-## HA companion delivery track (M3, P2 — deferred)
+## HA companion delivery track (M8, P2 — not scheduled)
 
 [Planning PR #150](https://github.com/luizbon/corvette-nvr/pull/150) tracks
 checks and merge status for #149. [Native contract and ordered test plan](home-assistant.md)

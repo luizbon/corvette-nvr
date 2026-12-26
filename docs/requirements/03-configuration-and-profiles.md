@@ -69,7 +69,7 @@
 ## REQ-CFG-005: Named Profiles & Dynamic Override Switching
 
 - **Priority:** `P1`
-- **Milestone:** `M4`
+- **Milestone:** `M8`
 - **Labels:** `domain:config`, `compat:frigate`
 - **Upstream Reference:** `frigate/config/profile.py` & `frigate/config/profile_manager.py` (`v0.18` Profiles)
 - **Elastic Hardware Behaviour:** Pre-validates profile overrides at config load time so switching profiles in real time updates camera policies in microseconds without reallocating media streams.

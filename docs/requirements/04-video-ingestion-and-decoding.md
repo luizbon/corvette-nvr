@@ -39,7 +39,7 @@
 ## REQ-ING-003: Elastic Hardware Video Decode Backends with CPU Fallback
 
 - **Priority:** `P1`
-- **Milestone:** `M2`
+- **Milestone:** `M8`
 - **Labels:** `domain:ingestion`, `compat:legacy-hw`, `scale:high-end`, `performance`
 - **Upstream Reference:** `frigate/ffmpeg_presets.py` & `docs/docs/configuration/hardware_acceleration_video.md`
 - **Elastic Hardware Behaviour:** Supports VAAPI (legacy Intel Gen6+ through Battlemage and AMD), Intel QSV, NVIDIA NVDEC, Apple VideoToolbox, and ARM V4L2/RKMPP, automatically falling back to software CPU decode if a hardware context fails.
@@ -95,3 +95,19 @@
 - **Given** active viewers, recorders and analytics, **When** an administrator applies the hold, **Then** block new media immediately, cancel in-flight work, disconnect live and restream clients, invalidate transient buffers and reject late results before acknowledging success. Finalise only pre-hold footage under existing retention and ACLs; other cameras continue uninterrupted.
 - **Given** multiple holds or a disabled camera, **When** one hold clears, **Then** remain stopped until enabled and all holds have cleared under authorised policy. Repeated clear requests start at most one fresh session, discard pre-hold state and wait for a new keyframe before publishing video.
 - **Given** an unbound, enabled camera with no hold, **When** its stream drops or delivers blank frames, **Then** normal watchdog behaviour remains in force; a transport symptom never establishes privacy. An unauthorised change leaves state untouched and ungranted clients cannot discover the camera's status.
+
+---
+
+## REQ-ING-007: Camera-Provided Motion Events
+
+- **Priority:** `P1`
+- **Milestone:** `M2`
+- **Labels:** `domain:ingestion`, `security`, `compat:legacy-hw`
+- **Upstream Reference:** Corvette-specific; upstream Frigate computes motion from decoded video.
+- **Elastic Hardware Behaviour:** Uses motion already detected by the camera, initially through ONVIF event subscriptions, so a legacy host can keep motion footage longer without decoding video. On faster hosts the same event can start decoding and detection on demand. Built-in luma motion stays available as an alternative.
+- **Security Constraints:** Off by default and configured per camera. Wrap credentials in `SecretValue`, apply the outbound-host guard, bound response sizes and subscription lifetimes, and never change camera settings.
+
+### Behavioural Acceptance Criteria
+- **Given** a recording camera with camera motion events enabled and `decode: false`, **When** the camera reports motion starting and stopping, **Then** segments overlapping that interval use at least `motion_days`, adjacent quiet segments do not, and no video is decoded.
+- **Given** the event subscription fails, expires or the camera lacks support, **When** recording continues, **Then** motion state becomes unknown rather than quiet, the condition is reported, and reconnection uses bounded backoff without interrupting recording.
+- **Given** a privacy hold or a disabled camera, **When** the hold is applied, **Then** the event connection closes and late events are discarded.

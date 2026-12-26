@@ -97,7 +97,7 @@ mod tests {
 
         let report = verify_workspace(&req_dir, root).expect("repo requirements valid");
         assert_eq!(report.total_epics, 15);
-        assert_eq!(report.total_requirements, 90);
+        assert_eq!(report.total_requirements, 93);
         assert!(report.verified_requirements.contains("REQ-FND-002"));
         assert!(report.verified_requirements.contains("REQ-SEC-005"));
     }

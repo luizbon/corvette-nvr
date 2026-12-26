@@ -39,7 +39,7 @@
 ## REQ-REC-003: Throttled Hourly Timelapse Previews
 
 - **Priority:** `P1`
-- **Milestone:** `M3`
+- **Milestone:** `M8`
 - **Labels:** `domain:recording`, `compat:frigate`, `compat:legacy-hw`
 - **Upstream Reference:** `frigate/output/preview.py` & `frigate/api/preview.py` (`v0.18` `qmax` previews)
 - **Elastic Hardware Behaviour:** Generates low-bitrate scrubbable hourly preview clips during idle CPU windows with configurable quality (`low`..`very_high`) and throttling on `EcoLegacy` hosts.
@@ -84,7 +84,7 @@
 ## REQ-REC-006: Investigation Case Management
 
 - **Priority:** `P2`
-- **Milestone:** `M3`
+- **Milestone:** `M8`
 - **Labels:** `domain:recording`, `compat:frigate`
 - **Upstream Reference:** `frigate/api/defs/request/export_case_body.py` (`v0.18` Case Management)
 - **Elastic Hardware Behaviour:** Lightweight SQLite relational grouping of exports into named investigation cases with zero media duplication.
@@ -99,7 +99,7 @@
 ## REQ-REC-007: Media Sync & Orphan File Cleanup
 
 - **Priority:** `P2`
-- **Milestone:** `M3`
+- **Milestone:** `M4`
 - **Labels:** `domain:recording`, `compat:frigate`, `security`
 - **Upstream Reference:** `frigate/jobs/media_sync.py` (`v0.18` Media Sync)
 - **Elastic Hardware Behaviour:** Streams directory scans incrementally with bounded memory so large multi-terabyte archives can be audited on low-RAM hosts.
@@ -108,3 +108,20 @@
 ### Behavioural Acceptance Criteria
 - **Given** orphaned media files on disk not referenced in SQLite (or stale DB rows missing files on disk), **When** an admin runs Media Sync in dry-run or verbose mode, **Then** a categorised report of orphaned paths is returned without deleting anything.
 - **Given** an admin confirms orphan purge, **When** Media Sync executes cleanup, **Then** only verified orphaned files within managed media roots are removed.
+
+---
+
+## REQ-REC-008: Authorised Recording Playback
+
+- **Priority:** `P0`
+- **Milestone:** `M2`
+- **Labels:** `domain:recording`, `domain:ui`, `security`, `compat:frigate`
+- **Upstream Reference:** `frigate/api/media.py` & `web/src/pages/Events.tsx`
+- **Elastic Hardware Behaviour:** Serves recorded fMP4 segments without decoding or transcoding, using bounded reads and playlist sizes so playback does not disturb recording on spinning disks or low-RAM hosts.
+- **Security Constraints:** Requires a session and camera grant for every playlist and media request. Clients address footage by camera and time, never by file path. Confine reads to the recordings root and write no footage to browser caches.
+
+### Behavioural Acceptance Criteria
+- **Given** an authorised user picks a camera and time with recorded footage, **When** playback starts, **Then** the browser plays from the nearest keyframe, continues across segment boundaries and allows seeking within the selected range.
+- **Given** a range containing gaps, expired segments or a codec change, **When** it is requested, **Then** gaps are shown as unavailable and playback resumes at the next footage without implying continuous coverage.
+- **Given** a missing session, an ungranted camera or an invalid or oversized range, **When** a playlist or segment is requested, **Then** the server denies it without revealing whether footage exists.
+- **Given** retention deletes a segment during playback, **When** the client requests it, **Then** the request fails cleanly and recording is unaffected.

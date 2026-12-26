@@ -69,7 +69,7 @@
 ## REQ-FND-005: Automated Performance & RSS Footprint Regression Gates
 
 - **Priority:** `P1`
-- **Milestone:** `M2`
+- **Milestone:** `M4`
 - **Labels:** `domain:foundation`, `performance`, `compat:legacy-hw`, `scale:high-end`
 - **Upstream Reference:** Corvette-specific CI benchmarking suite
 - **Elastic Hardware Behaviour:** Executes Criterion micro-benchmarks on luma motion, tracker updates, and fMP4 muxing alongside peak RSS measurements under simulated `EcoLegacy` and `HighThroughput` profiles.

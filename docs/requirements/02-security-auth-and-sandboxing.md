@@ -54,7 +54,7 @@
 ## REQ-SEC-004: Passkeys, TOTP MFA, Hardened Sessions & Trusted Proxy Auth
 
 - **Priority:** `P1`
-- **Milestone:** `M3`
+- **Milestone:** `M4`
 - **Labels:** `domain:security`, `security`, `compat:frigate`
 - **Upstream Reference:** `frigate/api/auth.py` & `frigate/config/proxy.py`
 - **Elastic Hardware Behaviour:** Stateless JWT/HMAC session verification adds negligible CPU overhead per request across all hardware tiers.
@@ -114,7 +114,7 @@
 ## REQ-SEC-008: Tamper-Evident Audit Log & Non-Root OS Sandboxing
 
 - **Priority:** `P1`
-- **Milestone:** `M3`
+- **Milestone:** `M4`
 - **Labels:** `domain:security`, `security`, `compat:frigate`
 - **Upstream Reference:** `docs/docs/configuration/non_root.md` & security hardening
 - **Elastic Hardware Behaviour:** Supports running unprivileged on read-only container root filesystems with minimal memory overhead; applies Linux Landlock/seccomp filters where supported by the host kernel with graceful fallback on older kernels.
@@ -129,7 +129,7 @@
 ## REQ-SEC-009: Property-Based & Fuzz Testing on Untrusted Inputs
 
 - **Priority:** `P2`
-- **Milestone:** `M2`
+- **Milestone:** `M4`
 - **Labels:** `domain:security`, `security`
 - **Upstream Reference:** Corvette-specific parser resilience suite
 - **Elastic Hardware Behaviour:** Runs offline in developer/CI workflows without impacting production runtime footprint.

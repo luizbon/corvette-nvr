@@ -34,8 +34,16 @@ gh run list --branch main --limit 3
   is still possible; report what cannot be verified.
 - Prefer the current user request, verified repository state and newer linked
   evidence over the dated planning snapshots. The [ledger](implementation-plan.md)
-  records delivered work; the [M2 plan](m2-implementation-plan.md) proposes
-  review boundaries, not GitHub PR numbers. Check the actual implementation.
+  records delivered work; the [M2 plan](m2-implementation-plan.md) is the
+  original sequence, replaced by the [roadmap](roadmap.md). Check the actual implementation.
+
+### Current direction
+
+Follow the [roadmap](roadmap.md). The goal is to replace Frigate on the owner's
+cameras, not full parity. After #209 (#191), the next work is recording playback
+(`REQ-REC-008`), then camera motion events (`REQ-ING-007`) and the detection
+engine comparison (`REQ-DET-007`). The old host does not need to run detection.
+M5–M8 are not scheduled.
 
 ### Daily contributor check
 

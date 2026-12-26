@@ -18,13 +18,13 @@ GITHUB_BLOB_BASE = f"https://github.com/{REPO}/blob/main/docs/requirements"
 MILESTONES: dict[str, str] = {
     "M0": "M0: Foundation, Security Baseline & Quality Harness",
     "M1": "M1: Core Native Media, Recording & Secure NVR MVP",
-    "M2": "M2: Elastic Motion, Object Detection & Multi-Object Tracking",
-    "M3": "M3: Review Workflow, Safe Exports/Cases, WebRTC & Home Assistant Parity",
-    "M4": "M4: Full Embedded Web UI / PWA & Hot-Reload Settings",
+    "M2": "M2: Recording Playback, Camera Motion & Detection Engine",
+    "M3": "M3: Events, Review, Notifications & Clip Export",
+    "M4": "M4: Daily Reliability & Frigate Replacement",
     "M5": "M5: Camera Control (ONVIF, PTZ & Autotracking)",
     "M6": "M6: Lazy-Loaded AI Enrichments",
     "M7": "M7: Semantic Search, Vector Index & Multi-Provider GenAI / Chat",
-    "M8": "M8: Extended Accelerator Plugins, HomeKit & Frigate+",
+    "M8": "M8: On-Demand Hardware, Streaming & Integration Extensions",
 }
 
 LABEL_SPECS: list[tuple[str, str, str]] = [

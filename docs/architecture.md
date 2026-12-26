@@ -8,6 +8,11 @@ Corvette NVR is structured as a **Modular Monolith following Hexagonal (Ports-an
 
 ## 2. Workspace Crate Boundaries
 
+This is the target layout. `corvette-intelligence`, `corvette-ptz` and
+`corvette-integrations` do not exist yet. Hardware probing and supervision live
+in `corvette-runtime`, which the diagram omits. MQTT currently lives in
+`corvette-api`. The [roadmap](roadmap.md) sets what is built next.
+
 ```text
 crates/
 ├── corvette-domain        # Entities, value objects, domain events, port traits (zero I/O)
