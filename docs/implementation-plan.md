@@ -711,7 +711,7 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   renderer remain open. [Alpha.20 field validation](https://github.com/luizbon/corvette-nvr/issues/60#issuecomment-8079363160)
   completed #60 after #207; stable stays on v0.1.4.
 
-- [PR #209: Live clean snapshot capture](https://github.com/luizbon/corvette-nvr/pull/209)
+- [PR #210: Live clean snapshot capture](https://github.com/luizbon/corvette-nvr/pull/210)
   references [#65](https://github.com/luizbon/corvette-nvr/issues/65) (`REQ-REC-004`)
   after #208. [Serve fixtures](../bins/corvette-nvr/tests/serve/snapshots.rs) check
   one indexed WebP per departed object, opt-out and discard on a privacy hold.
