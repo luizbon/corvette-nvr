@@ -288,7 +288,7 @@ async fn audio_video() {
     let store = root.path().join("recordings");
     recorded(&store, "door", 1).await;
     assert_eq!(
-        rest.get("stats", &cookie, 200).await["cameras"]["door"]["packets_received"],
+        client.get("stats", &cookie, 200).await["cameras"]["door"]["packets_received"],
         5
     );
     server.stop(Signal::TERM, true).await;
@@ -369,7 +369,6 @@ async fn decode_source(roles: &str, masked: bool) {
     bootstrap(&path, PASSWORD, true);
     let server = client.start(&path).await;
     let cookie = client.session().await;
-    let mut rest = client.rest().await;
     let mut active = rtsp::camera(&main, rtsp::h264(), &rtsp::AVC[..2]).await;
     let secondary = if roles == "record" {
         Some(rtsp::camera(&sub, rtsp::H265.into(), rtsp::HEVC).await)
@@ -378,7 +377,7 @@ async fn decode_source(roles: &str, masked: bool) {
     };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     loop {
-        let stats = rest.get("stats", &cookie, 200).await;
+        let stats = client.get("stats", &cookie, 200).await;
         let door = &stats["cameras"]["door"];
         assert!(tokio::time::Instant::now() < deadline, "idle: {door}");
         if eco_ready(door, 1) {
@@ -407,7 +406,7 @@ async fn decode_source(roles: &str, masked: bool) {
     rtsp::send_units(&mut active, &burst, 3).await;
     if roles != "record" {
         loop {
-            let stats = rest.get("stats", &cookie, 200).await;
+            let stats = client.get("stats", &cookie, 200).await;
             let door = &stats["cameras"]["door"];
             assert!(tokio::time::Instant::now() < deadline, "burst: {door}");
             if masked && door["eco_skipped"] == 2 {
@@ -435,15 +434,15 @@ async fn decode_source(roles: &str, masked: bool) {
         assert_recorded_unit(root.path(), rtsp::AVC[1].1).await;
     } else {
         assert!(!root.path().join("recordings").exists());
-        rest.get(INDEX, &cookie, 503).await;
+        client.get(INDEX, &cookie, 503).await;
     }
     assert!(
         timeout(Duration::from_millis(70), main.accept())
             .await
             .is_err()
     );
-    rest.call("PUT", "door/privacy", &cookie, 204).await;
-    let stats = rest.get("stats", &cookie, 200).await;
+    client.call("PUT", "door/privacy", &cookie, 204).await;
+    let stats = client.get("stats", &cookie, 200).await;
     assert_eq!(stats["cameras"]["door"]["decoded_frames"], 0);
     assert_eq!(stats["cameras"]["door"]["eco_skipped"], 0);
     assert_eq!(stats["cameras"]["door"]["motion_frames"], 0);
@@ -515,7 +514,6 @@ async fn mobilenet_runs_on_shared_rtsp_without_changing_recording() {
         bootstrap(&path, PASSWORD, true);
         let server = client.start(&path).await;
         let cookie = client.session().await;
-        let mut rest = client.rest().await;
         // Black reference, then a single change. Repeat IDRs to keep the stream
         // online even under debug instrumentation and slow CPU inference.
         let mut source = rtsp::camera(
@@ -530,7 +528,7 @@ async fn mobilenet_runs_on_shared_rtsp_without_changing_recording() {
         .await;
         assert_recorded_unit(root.path(), rtsp::PHOTO).await;
         for seq in 4.. {
-            let stats = rest.get("stats", &cookie, 200).await;
+            let stats = client.get("stats", &cookie, 200).await;
             let door = &stats["cameras"]["door"];
             assert_eq!(door["inference_errors"], 0, "{door}");
             if door["inference_runs"] == 1 {
@@ -549,15 +547,17 @@ async fn mobilenet_runs_on_shared_rtsp_without_changing_recording() {
                 assert_eq!(door["inference_busy"], 0);
                 assert_eq!(door["detections"], 2, "{door}");
                 assert!(door["inference_us"].as_u64().expect("elapsed") > 0);
+                let mut rest = client.rest().await;
                 attributes::label_person(root.path(), &client, &mut rest, &cookie).await;
                 break;
             }
             sleep(Duration::from_millis(500)).await;
             rtsp::send_units(&mut source, &[(u32::from(seq) + 1, rtsp::PHOTO, true)], seq).await;
         }
-        rest.call("PUT", "door/privacy", &cookie, 204).await;
+        client.call("PUT", "door/privacy", &cookie, 204).await;
+        let mut rest = client.rest().await;
         rest.create("events/door/stale/sub_label", &cookie, json!({"sub_label":"held"}), ORIGIN, 503).await;
-        let stats = rest.get("stats", &cookie, 200).await;
+        let stats = client.get("stats", &cookie, 200).await;
         for key in [
             "inference_runs",
             "inference_us",
@@ -623,7 +623,6 @@ async fn mobilenet_independent_rtsp_enriches_recording_retention() {
         bootstrap(&path, PASSWORD, true);
         let server = client.start(&path).await;
         let cookie = client.session().await;
-        let mut rest = client.rest().await;
         let units = [
             (0, include_str!("black.idr.b64"), true),
             (1, rtsp::PHOTO, true),
@@ -644,7 +643,7 @@ async fn mobilenet_independent_rtsp_enriches_recording_retention() {
                 seq,
             )
             .await;
-            let stats = rest.get("stats", &cookie, 200).await;
+            let stats = client.get("stats", &cookie, 200).await;
             let door = &stats["cameras"]["door"];
             assert_eq!(door["inference_errors"], 0, "{door}");
             if door["inference_runs"] == 1 {
@@ -683,7 +682,6 @@ async fn hd_1080p_inter_frame_separates_decode_motion_skips_and_recording() {
         bootstrap(&path, PASSWORD, true);
         let server = client.start(&path).await;
         let cookie = client.session().await;
-        let mut rest = client.rest().await;
 
         let mut active = rtsp::open(&main, hd1080p15::FORMAT).await.into_inner();
         // GOP 1: black 1080p IDR + two P-frames at 15 fps (6000 ticks/frame at 90 kHz).
@@ -696,7 +694,7 @@ async fn hd_1080p_inter_frame_separates_decode_motion_skips_and_recording() {
 
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         loop {
-            let stats = rest.get("stats", &cookie, 200).await;
+            let stats = client.get("stats", &cookie, 200).await;
             let door = &stats["cameras"]["door"];
             assert!(tokio::time::Instant::now() < deadline, "1080p idle: {door}");
             if eco_ready(door, 2) {
@@ -747,7 +745,7 @@ async fn hd_1080p_inter_frame_separates_decode_motion_skips_and_recording() {
         rtsp::send_units_at_rate(&mut active, &gop2, 4, 6_000).await;
 
         loop {
-            let stats = rest.get("stats", &cookie, 200).await;
+            let stats = client.get("stats", &cookie, 200).await;
             let door = &stats["cameras"]["door"];
             assert!(tokio::time::Instant::now() < deadline, "1080p burst: {door}");
             if door["inter_frames"].as_u64().expect("inter") >= 2 {
@@ -772,8 +770,8 @@ async fn hd_1080p_inter_frame_separates_decode_motion_skips_and_recording() {
         // Original encoded 1080p P-frame bytes must be preserved on the recording path.
         assert_recorded_unit(root.path(), hd1080p15::BLACK_P1).await;
 
-        rest.call("PUT", "door/privacy", &cookie, 204).await;
-        let stats = rest.get("stats", &cookie, 200).await;
+        client.call("PUT", "door/privacy", &cookie, 204).await;
+        let stats = client.get("stats", &cookie, 200).await;
         let door = &stats["cameras"]["door"];
         assert_eq!(door["decode_requested"], "none");
         assert_eq!(door["decode_last_failure"], "none");

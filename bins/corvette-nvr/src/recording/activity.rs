@@ -33,6 +33,7 @@ struct ReporterState {
 struct ReporterInner {
     tx: mpsc::SyncSender<Sample>,
     state: Mutex<ReporterState>,
+    independent: bool,
 }
 
 #[derive(Clone, Default)]
@@ -50,6 +51,7 @@ impl Reporter {
                 source: None,
                 epoch: 0,
             }),
+            independent,
         }));
         Activity {
             inbox,
@@ -104,7 +106,6 @@ impl Reporter {
         admission: u64,
         observation: Observation,
     ) {
-        self.observe(source, admission);
         let (Some(inner), Some(video)) = (&self.0, source) else {
             return;
         };
@@ -115,6 +116,15 @@ impl Reporter {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let same_source = state
+            .source
+            .as_ref()
+            .is_some_and(|current| current.ptr_eq(&Arc::downgrade(video)));
+        // Independent evidence must not let a late worker change the source.
+        // Shared sources retain their pointer-based late-result behavior.
+        if state.admission != admission || (inner.independent && !same_source) {
+            return;
+        }
         let sample = Sample {
             video: Arc::downgrade(video),
             pts,
@@ -335,6 +345,17 @@ mod tests {
         }
     }
 
+    fn report(
+        tx: &Reporter,
+        source: Option<&Arc<VideoStream>>,
+        pts: i64,
+        admission: u64,
+        observation: Observation,
+    ) {
+        tx.observe(source, admission);
+        tx.report(source, pts, admission, observation);
+    }
+
     // @REQ-REC-001 @REQ-REC-002
     #[test]
     fn late_results_enrich_only_the_closed_file_in_the_same_generation() {
@@ -344,9 +365,9 @@ mod tests {
         let first = video();
         let next = video(); // equal parameters, equal wall times, new source
         for pts in [0, 99, 100] {
-            tx.report(Some(&first), pts, 0, Motion);
+            report(&tx, Some(&first), pts, 0, Motion);
         }
-        tx.report(Some(&next), 10, 0, Boxes(0));
+        report(&tx, Some(&next), 10, 0, Boxes(0));
         let a = activity.close(span(&first, 0..=99), segment("a"));
         let b = activity.close(span(&first, 100..=140), segment("b"));
         let c = activity.close(span(&next, 0..=99), segment("c"));
@@ -355,10 +376,10 @@ mod tests {
         let id = a.camera_id.clone();
         db.insert_segments_batch(&[a, b, c]).expect("publish");
         activity.persist(&db).expect("initial");
-        tx.report(Some(&first), 99, 0, Boxes(2));
-        tx.report(Some(&first), 0, 0, Boxes(3));
-        tx.report(Some(&first), 141, 0, Boxes(99)); // unrecorded gap
-        tx.report(Some(&first), 100, 0, Motion);
+        report(&tx, Some(&first), 99, 0, Boxes(2));
+        report(&tx, Some(&first), 0, 0, Boxes(3));
+        report(&tx, Some(&first), 141, 0, Boxes(99)); // unrecorded gap
+        report(&tx, Some(&first), 100, 0, Motion);
         activity.persist(&db).expect("late");
         activity.persist(&db).expect("idempotent");
         let mut rows = db.list_segments_for_camera(&id).expect("rows");
@@ -385,13 +406,13 @@ mod tests {
         let video = video();
         let samples = SegmentLimits::default().max_samples + 2;
         for pts in 0..samples as i64 {
-            tx.report(Some(&video), pts, 0, Motion);
-            tx.report(Some(&video), pts, 0, Boxes(1));
+            report(&tx, Some(&video), pts, 0, Motion);
+            report(&tx, Some(&video), pts, 0, Boxes(1));
         }
-        tx.report(Some(&video), 0, 0, Boxes(99)); // full, must not block or overwrite
+        report(&tx, Some(&video), 0, 0, Boxes(99)); // full, must not block or overwrite
         activity.collect();
         assert_eq!(activity.waiting.len(), 2 * samples);
-        tx.report(Some(&video), 1, 0, Motion);
+        report(&tx, Some(&video), 1, 0, Motion);
         activity.collect();
         let first = activity.close(span(&video, 0..=0), segment("first"));
         assert_eq!((first.motion_count, first.object_count), (0, 1));
@@ -408,7 +429,7 @@ mod tests {
         let record = video_at(1_000_000);
         let detect = video_at(2_000_000);
         // Relative PTS is outside the recording span, but absolute time is inside.
-        tx.report(Some(&detect), 1_500_000, 1, Motion);
+        report(&tx, Some(&detect), 1_500_000, 1, Motion);
         let row = activity.close(
             SampleSpan {
                 video: Arc::downgrade(&record),
@@ -419,7 +440,7 @@ mod tests {
         );
         assert_eq!(row.motion_count, 1);
         // The rotation keyframe is exclusive and belongs to the next segment.
-        tx.report(Some(&detect), 2_000_000, 1, Motion);
+        report(&tx, Some(&detect), 2_000_000, 1, Motion);
         let row = activity.close(
             SampleSpan {
                 video: Arc::downgrade(&record),
@@ -439,7 +460,7 @@ mod tests {
         activity.admit(1);
         let record = video_at(1_000_000);
         let detect = video_at(2_000_000);
-        tx.report(Some(&detect), 100, 0, Motion);
+        report(&tx, Some(&detect), 100, 0, Motion);
         let row = activity.close(
             SampleSpan {
                 video: Arc::downgrade(&record),
@@ -450,7 +471,7 @@ mod tests {
         );
         assert_eq!(row.motion_count, 0);
         activity.admit(2);
-        tx.report(Some(&detect), 100, 2, Motion);
+        report(&tx, Some(&detect), 100, 2, Motion);
         let row = activity.close(
             SampleSpan {
                 video: Arc::downgrade(&record),
@@ -461,7 +482,7 @@ mod tests {
         );
         assert_eq!(row.motion_count, 1);
         let replacement = video_at(0);
-        tx.report(Some(&replacement), 100, 2, Boxes(2));
+        report(&tx, Some(&replacement), 100, 2, Boxes(2));
         let row = activity.close(
             SampleSpan {
                 video: Arc::downgrade(&record),
@@ -481,7 +502,7 @@ mod tests {
         activity.admit(1);
         let record = video_at(1_000_000);
         let detect = video_at(2_000_000);
-        tx.report(Some(&detect), 500_000, 1, Motion);
+        report(&tx, Some(&detect), 500_000, 1, Motion);
         let first = activity.close(
             SampleSpan {
                 video: Arc::downgrade(&record),
@@ -501,7 +522,7 @@ mod tests {
         );
         assert_eq!(second.motion_count, 1);
         activity.reset();
-        tx.report(Some(&detect), 3_000_000, 1, Motion);
+        report(&tx, Some(&detect), 3_000_000, 1, Motion);
         let gap = activity.close(
             SampleSpan {
                 video: Arc::downgrade(&record),
@@ -522,7 +543,7 @@ mod tests {
         activity.admit(1);
         let record = video_at(1_000_000);
         let detect = video_at(2_000_000);
-        tx.report(Some(&detect), 500_000, 1, Boxes(2));
+        report(&tx, Some(&detect), 500_000, 1, Boxes(2));
         let row = activity.close(
             SampleSpan {
                 video: Arc::downgrade(&record),
@@ -534,14 +555,14 @@ mod tests {
         let id = row.camera_id.clone();
         db.insert_segments_batch(&[row]).expect("insert");
         activity.persist(&db).expect("initial");
-        tx.report(Some(&detect), 500_000, 1, Motion);
+        report(&tx, Some(&detect), 500_000, 1, Motion);
         activity.persist(&db).expect("late");
         let rows = db.list_segments_for_camera(&id).expect("rows");
         assert_eq!(rows.len(), 1);
         assert_eq!((rows[0].motion_count, rows[0].object_count), (1, 2));
         let row_id = rows[0].id;
         db.delete_segments_by_ids(&[row_id]).expect("expire");
-        tx.report(Some(&detect), 500_000, 1, Motion);
+        report(&tx, Some(&detect), 500_000, 1, Motion);
         activity.persist(&db).expect("expired update");
         assert!(db.list_segments_for_camera(&id).expect("rows").is_empty());
     }
@@ -563,7 +584,7 @@ mod tests {
             },
             segment("old-recording"),
         );
-        tx.report(Some(&detect), 100, 1, Motion);
+        report(&tx, Some(&detect), 100, 1, Motion);
         let row = activity.close(
             SampleSpan {
                 video: Arc::downgrade(&second),
@@ -583,7 +604,7 @@ mod tests {
         activity.admit(1);
         let record = video_at(1_000_000);
         for detect in [video_at(0), video_at(i64::MAX)] {
-            tx.report(Some(&detect), 1, 1, Motion);
+            report(&tx, Some(&detect), 1, 1, Motion);
             let row = activity.close(
                 SampleSpan {
                     video: Arc::downgrade(&record),
@@ -604,7 +625,7 @@ mod tests {
         activity.admit(1);
         let record = video_at(1_000_000);
         let detect = video_at(2_000_000);
-        tx.report(Some(&detect), 500_000, 1, Motion);
+        report(&tx, Some(&detect), 500_000, 1, Motion);
         activity.collect();
         tx.invalidate();
         let row = activity.close(
@@ -616,7 +637,7 @@ mod tests {
             segment("detect-loss"),
         );
         assert_eq!(row.motion_count, 0);
-        tx.report(Some(&detect), 500_000, 1, Motion);
+        report(&tx, Some(&detect), 500_000, 1, Motion);
         activity.collect();
         activity.invalidate();
         let row = activity.close(
@@ -630,13 +651,37 @@ mod tests {
         assert_eq!(row.motion_count, 0);
     }
 
+    // @REQ-REC-002 @REQ-ING-006
+    #[test]
+    fn late_report_cannot_replace_the_current_source_or_discard_evidence() {
+        let mut tx = Reporter::default();
+        let mut activity = tx.subscribe(2, true);
+        activity.admit(1);
+        let old = video_at(1_000_000);
+        let current = video_at(2_000_000);
+        tx.observe(Some(&old), 1);
+        tx.observe(Some(&current), 1);
+        tx.report(Some(&old), 500_000, 1, Motion);
+        tx.report(Some(&current), 500_000, 1, Boxes(1));
+        tx.report(Some(&old), 500_000, 1, Motion);
+        let row = activity.close(
+            SampleSpan {
+                video: Arc::downgrade(&old),
+                pts: 0..=1_000_000,
+                absolute: Some(1_000_000..4_000_000),
+            },
+            segment("late-source"),
+        );
+        assert_eq!((row.motion_count, row.object_count), (0, 1));
+    }
+
     // @REQ-REC-002
     #[test]
     fn shared_source_keeps_pointer_matching_after_an_epoch_invalidation() {
         let mut tx = Reporter::default();
         let mut activity = tx.subscribe(2, false);
         let video = video_at(1_000_000);
-        tx.report(Some(&video), 100, 0, Motion);
+        report(&tx, Some(&video), 100, 0, Motion);
         activity.collect();
         tx.invalidate();
         let row = activity.close(span(&video, 0..=1_000_000), segment("shared"));
@@ -655,7 +700,7 @@ mod tests {
         let mut protected = segment("protected");
         protected.protected = true;
         protected.has_alert = true;
-        tx.report(Some(&detect), 500_000, 1, Boxes(1));
+        report(&tx, Some(&detect), 500_000, 1, Boxes(1));
         let row = activity.close(
             SampleSpan {
                 video: Arc::downgrade(&record),

@@ -23,6 +23,14 @@ impl Client {
         tokio::spawn(conn);
         Rest(sender)
     }
+    async fn get(&self, path: &str, cookie: &str, status: u16) -> Value {
+        let mut rest = self.rest().await;
+        rest.get(path, cookie, status).await
+    }
+    async fn call(&self, method: &str, path: &str, cookie: &str, status: u16) -> Value {
+        let mut rest = self.rest().await;
+        rest.call(method, path, cookie, status).await
+    }
     async fn socket(&self, cookie: &str, origin: &str) -> Result<Ws, u16> {
         self.upgrade(cookie, origin, "/ws").await
     }

@@ -175,25 +175,12 @@ impl Writer {
         if let Some(activity) = activity {
             let mut span =
                 span.ok_or_else(|| StorageError::InvalidConfig("missing recording span".into()))?;
-            if let (Some(packet), Some(absolute)) = (packet, span.absolute.as_mut()) {
-                let same_source = packet
-                    .video
-                    .as_ref()
-                    .is_some_and(|video| span.video.as_ptr() == Arc::as_ptr(video));
-                if packet.is_keyframe && same_source {
-                    if let Some(end) = packet
-                        .video
-                        .as_ref()
-                        .and_then(|video| video.start_unix_us.checked_add(packet.pts_us))
-                    {
-                        if absolute.start < end {
-                            absolute.end = end;
-                        } else {
-                            span.absolute = None;
-                        }
-                    } else {
-                        span.absolute = None;
-                    }
+            let rotation_end = packet.and_then(|packet| recorder.rotation_end(packet, &span));
+            if let (Some(absolute), Some(end)) = (span.absolute.as_mut(), rotation_end) {
+                if absolute.start < end {
+                    absolute.end = end;
+                } else {
+                    span.absolute = None;
                 }
             }
             row = activity.close(span, row);
@@ -363,7 +350,11 @@ mod tests {
     // @REQ-REC-002
     #[test]
     fn rotation_uses_an_exclusive_absolute_boundary() {
-        for (detect_pts, expected) in [(1_000_000, 0), (999_999, 1)] {
+        for (rotation_pts, detect_pts, expected) in [
+            (1_000_000, 1_000_000, 1),
+            (1_000_000, 1_500_000, 0),
+            (60_000_000, 30_000_000, 0),
+        ] {
             let dir = tempfile::tempdir().expect("root");
             let camera = CameraId::new("door").expect("camera");
             let record = Arc::new(VideoStream {
@@ -378,12 +369,13 @@ mod tests {
             });
             let detect = Arc::new(VideoStream {
                 parameters: None,
-                start_unix_us: 2_000_000,
+                start_unix_us: 500_000,
                 descriptor: record.descriptor.clone(),
             });
             let mut reporter = Reporter::default();
             let mut activity = reporter.subscribe(2, true);
             activity.admit(1);
+            reporter.observe(Some(&detect), 1);
             reporter.report(Some(&detect), detect_pts, 1, Observation::Motion);
             let mut recorder = SegmentRecorder::new(RecorderConfig {
                 camera_id: camera,
@@ -409,8 +401,8 @@ mod tests {
                 &mut activity,
                 &mut pending,
                 &mut recorder,
-                Some(&packet(&record, 2_000_000)),
-                |recorder| recorder.push_packet(&packet(&record, 2_000_000)),
+                Some(&packet(&record, rotation_pts)),
+                |recorder| recorder.push_packet(&packet(&record, rotation_pts)),
             )
             .expect("rotation");
             assert_eq!(pending.len(), 1);
