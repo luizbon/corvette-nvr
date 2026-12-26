@@ -1,4 +1,6 @@
 //! Opt-in, loopback-only HTTPS and authenticated RTSP transports for the NVR.
+// The flat stats object exceeds the default macro depth.
+#![recursion_limit = "256"]
 mod accounts;
 mod attributes;
 pub use attributes::AttributeRequest;

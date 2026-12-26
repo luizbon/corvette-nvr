@@ -3,7 +3,7 @@
 mod lifecycle_tests;
 #[cfg(unix)]
 pub(crate) mod live;
-use crate::recording::{Observation, Reporter};
+use crate::recording::{Capture, Image, Improvement, Observation, Reporter, Snapshots};
 use corvette_api::DecodeStats;
 use corvette_config::EffectiveCameraConfig;
 use corvette_domain::{CameraId, DecodeBackend, DomainEvent, HardwareTier};
@@ -24,6 +24,7 @@ const LIVE_MAX_DISAPPEARED: u8 = 2;
 pub(crate) struct Plan {
     camera: CameraId,
     pub(crate) object_db: Option<Arc<corvette_storage::StorageDb>>,
+    pub(crate) snapshots: Option<Snapshots>,
     stats: watch::Sender<DecodeStats>,
     slots: Arc<Semaphore>,
     motion: Motion,
@@ -52,6 +53,7 @@ impl Plan {
         Ok(Self {
             camera: cam.id.clone(),
             object_db: None,
+            snapshots: None,
             stats,
             slots,
             motion: cam.motion,
@@ -74,10 +76,12 @@ impl Plan {
 
     fn session_with_writer(&self, writer: Option<corvette_api::ObjectWriter>) -> Session {
         let tracker = self.tracker.as_ref().map(|policy| policy.build());
+        let snapshots = self.snapshots.as_ref().zip(writer.as_ref());
         Session {
             camera: self.camera.clone(),
             lifecycle: None,
             attributes: None,
+            snapshots: snapshots.map(|(policy, writer)| policy.capture(writer.clone())),
             object_writer: writer,
             last_pts_us: None,
             decoder: VideoDecoder::new(self.hwaccel),
@@ -195,6 +199,7 @@ struct Inference {
     rows: Vec<OwnedDetection>,
     elapsed_us: u64,
     pts_us: i64,
+    image: Option<Image>,
 }
 
 // Loss can occur while the decoder is running. Do not publish an old
@@ -213,6 +218,12 @@ fn complete(stats: &mut DecodeStats, dropped: u64, result: Option<Inference>) ->
     result
 }
 
+struct Exposure {
+    better: Vec<Improvement>,
+    time_us: i64,
+    image: Image,
+}
+
 struct Crop {
     frame: Arc<Luma>,
     chroma: Option<[Vec<u8>; 2]>,
@@ -224,6 +235,7 @@ struct Session {
     lifecycle: Option<Lifecycle>,
     attributes: Option<tokio::sync::mpsc::Receiver<corvette_api::AttributeRequest>>,
     object_writer: Option<corvette_api::ObjectWriter>,
+    snapshots: Option<Capture>,
     last_pts_us: Option<i64>,
     decoder: VideoDecoder,
     feedback: Feedback,
@@ -244,6 +256,7 @@ impl Session {
             lifecycle: None,
             attributes: None,
             object_writer: None,
+            snapshots: None,
             last_pts_us: None,
             decoder: VideoDecoder::new(self.decoder.active_backend()),
             feedback: Feedback {
@@ -286,7 +299,7 @@ impl Session {
         }
     }
 
-    fn commit(&self, events: &[DomainEvent]) {
+    fn commit(&mut self, events: &[DomainEvent]) {
         let Some(writer) = &self.object_writer else {
             return;
         };
@@ -296,33 +309,41 @@ impl Session {
         if let Err(error) = writer.commit(events) {
             tracing::error!(camera = %self.camera, %error, "object timeline commit failed");
         }
+        if let Some(snapshots) = &mut self.snapshots {
+            snapshots.finish(events);
+        }
     }
 
     async fn commit_async(&mut self, events: Vec<DomainEvent>) -> bool {
         if events.is_empty() || self.object_writer.is_none() {
             return true;
         }
-        self.on_worker(move |session| session.commit(&events)).await
+        self.on_worker(move |session| session.commit(&events))
+            .await
+            .is_some()
     }
 
     // Keep the real session in the blocking task until persistence finishes.
     // Cancelling the waiter must not let teardown publish Gone before the edit.
-    async fn on_worker(&mut self, write: impl FnOnce(&mut Session) + Send + 'static) -> bool {
+    async fn on_worker<T: Send + 'static>(
+        &mut self,
+        write: impl FnOnce(&mut Session) -> T + Send + 'static,
+    ) -> Option<T> {
         let placeholder = self.placeholder();
         let mut owned = std::mem::replace(self, placeholder);
         match tokio::task::spawn_blocking(move || {
-            write(&mut owned);
-            owned
+            let result = write(&mut owned);
+            (owned, result)
         })
         .await
         {
-            Ok(session) => {
+            Ok((session, result)) => {
                 *self = session;
-                true
+                Some(result)
             }
             Err(error) => {
                 tracing::error!(camera = %self.camera, %error, "object timeline task failed");
-                false
+                None
             }
         }
     }
@@ -353,34 +374,48 @@ impl Session {
         matches!((&self.source, &packet.video), (Some(a), Some(b)) if !Arc::ptr_eq(a, b))
     }
 
+    #[cfg(test)]
     fn apply_completion(
         &mut self,
         stats: &mut DecodeStats,
         dropped: u64,
         result: Option<Inference>,
     ) -> Vec<DomainEvent> {
-        if let Some(run) = complete(stats, dropped, result) {
-            self.last_pts_us = Some(
-                self.last_pts_us
-                    .map_or(run.pts_us, |last| last.max(run.pts_us)),
-            );
-            let count = run.rows.len();
-            let rows = run
-                .rows
-                .iter()
-                .map(OwnedDetection::as_detection)
-                .collect::<Vec<_>>();
-            let events = self.tick(run.pts_us, &rows);
-            self.reporter.report(
-                self.source.as_ref(),
-                run.pts_us,
-                self.admission,
-                Observation::Boxes(count),
-            );
-            events
-        } else {
-            Vec::new()
+        complete(stats, dropped, result).map_or_else(Vec::new, |run| self.track(&run))
+    }
+
+    fn track(&mut self, run: &Inference) -> Vec<DomainEvent> {
+        self.last_pts_us = Some(
+            self.last_pts_us
+                .map_or(run.pts_us, |last| last.max(run.pts_us)),
+        );
+        let rows = run
+            .rows
+            .iter()
+            .map(OwnedDetection::as_detection)
+            .collect::<Vec<_>>();
+        let events = self.tick(run.pts_us, &rows);
+        self.reporter.report(
+            self.source.as_ref(),
+            run.pts_us,
+            self.admission,
+            Observation::Boxes(rows.len()),
+        );
+        events
+    }
+
+    /// Pair the completion's own picture with the objects measured in it.
+    fn exposure(&self, run: Inference) -> Option<Exposure> {
+        let (snapshots, life) = (self.snapshots.as_ref()?, self.lifecycle.as_ref()?);
+        let better = snapshots.improvements(life.sightings(self.feedback.tracker.as_ref()?));
+        if better.is_empty() {
+            return None;
         }
+        Some(Exposure {
+            better,
+            time_us: life.start_us().saturating_add(run.pts_us),
+            image: run.image?,
+        })
     }
 
     async fn apply_completion_async(
@@ -389,8 +424,24 @@ impl Session {
         dropped: u64,
         result: Option<Inference>,
     ) -> bool {
-        let events = self.apply_completion(stats, dropped, result);
-        self.commit_async(events).await
+        let Some(run) = complete(stats, dropped, result) else {
+            return true;
+        };
+        let events = self.track(&run);
+        let Some(shot) = self.exposure(run) else {
+            return self.commit_async(events).await;
+        };
+        let kept = self
+            .on_worker(move |session| {
+                session.commit(&events);
+                session
+                    .snapshots
+                    .as_mut()
+                    .is_some_and(|s| s.keep(shot.better, shot.time_us, &shot.image))
+            })
+            .await;
+        stats.snapshots_skipped += u64::from(kept == Some(false));
+        kept.is_some()
     }
 
     // Only the current decoder session can apply a completion. A gap, hold or
@@ -415,9 +466,7 @@ impl Session {
                 }
                 packet = sub.recv_with_loss() => return packet,
                 Some(request) = async { self.attributes.as_mut()?.recv().await } => {
-                    if !self.on_worker(move |session| session.attribute(request)).await {
-                        return None;
-                    }
+                    self.on_worker(move |session| session.attribute(request)).await?;
                 }
             }
         }
@@ -535,6 +584,9 @@ impl Drop for Session {
         let events = self.finish_lifecycle(pts_us);
         if events.is_empty() {
             return;
+        }
+        if let Some(snapshots) = &mut self.snapshots {
+            snapshots.finish(&events);
         }
         let Some(writer) = self.object_writer.clone() else {
             return;

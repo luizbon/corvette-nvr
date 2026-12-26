@@ -580,6 +580,8 @@ async fn mobilenet_runs_on_shared_rtsp_without_changing_recording() {
         assert_eq!(stats["cameras"]["door"]["decode_backend"], "none");
         assert_eq!(stats["cameras"]["door"]["decode_fallback"], false);
         server.stop(Signal::TERM, true).await;
+        // The hold discarded the unpublished best frame with its admission.
+        assert_eq!(snapshots::files(root.path()), Vec::<String>::new());
         let tiers = recorded_tiers(root.path());
         assert_eq!(tiers[0], (1, 2, true, false, 14));
         assert!(tiers.len() >= 2);
@@ -847,3 +849,6 @@ mod eco_readiness_tests {
 
 #[path = "attributes.rs"]
 mod attributes;
+
+#[path = "snapshots.rs"]
+mod snapshots;

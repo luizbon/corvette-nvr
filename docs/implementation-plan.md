@@ -710,6 +710,25 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   replacement evidence does not enrich a new recording. See the PR for exact-head CRAP,
   mutation, deduplication, CI and merge status. Field comparison remains open.
 
+- [PR #208: Clean WebP snapshot storage](https://github.com/luizbon/corvette-nvr/pull/208)
+  references [#65](https://github.com/luizbon/corvette-nvr/issues/65) (`REQ-REC-004`).
+  [Storage tests](../crates/corvette-storage/tests/snapshot.rs) exercise best-frame
+  selection, exact lossless pixels, lossy encoding, file isolation and recovery.
+  See the PR for exact-head gates, deduplication, [CI](https://github.com/luizbon/corvette-nvr/pull/208/checks)
+  and merge status. No standalone release: the library is not wired into `serve`.
+  Live capture, retention, indexed metadata and the authorised, bounded JPEG
+  renderer remain open. [Alpha.20 field validation](https://github.com/luizbon/corvette-nvr/issues/60#issuecomment-8079363160)
+  completed #60 after #207; stable stays on v0.1.4.
+
+- [PR #210: Live clean snapshot capture](https://github.com/luizbon/corvette-nvr/pull/210)
+  references [#65](https://github.com/luizbon/corvette-nvr/issues/65) (`REQ-REC-004`)
+  after #208. [Serve fixtures](../bins/corvette-nvr/tests/serve/snapshots.rs) check
+  one indexed WebP per departed object, opt-out and discard on a privacy hold.
+  [Capture tests](../bins/corvette-nvr/src/recording/gallery.rs) cover the shared
+  memory budget, admission and shutdown drain; [index tests](../crates/corvette-storage/src/db/snapshots.rs)
+  cover expiry, quota and failed publication. The authorised, bounded JPEG
+  renderer remains open. See the PR for exact-head gates and merge status.
+
 ## After M2
 
 - **M3:** Build on #26 with session hardening and auditing. Use tracked events for review aggregation, complete MQTT parity and add notifications. Add previews, exports, cases, media reconciliation, WebRTC and Birdseye. Verify Home Assistant contracts and that referenced recordings survive retention.

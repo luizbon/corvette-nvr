@@ -8,7 +8,7 @@ use corvette_security::confine_relative_path;
 
 use crate::{RecordingSegment, StorageDb, StorageError};
 
-const SECONDS_PER_DAY: i64 = 86_400;
+pub(crate) const SECONDS_PER_DAY: i64 = 86_400;
 
 /// Tiered retention configuration and emergency disk space thresholds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +25,15 @@ pub struct RetentionConfig {
     pub emergency_free_min_bytes: u64,
     /// Reclaim oldest non-protected segments until free space reaches this high-water mark.
     pub emergency_high_water_bytes: u64,
+}
+
+impl RetentionConfig {
+    /// A snapshot is detection evidence: keep it as long as a quiet segment
+    /// carrying a detection. Zero means snapshots are not retained at all.
+    #[must_use]
+    pub fn snapshot_days(&self) -> u16 {
+        self.continuous_days.max(self.detections_days)
+    }
 }
 
 /// Summary of segments removed during a retention/emergency reap pass.

@@ -6,6 +6,7 @@ pub mod recorder;
 pub mod replay;
 pub mod retention;
 mod segment_file;
+pub mod snapshot;
 
 use corvette_media::MediaError;
 use corvette_security::SecurityError;

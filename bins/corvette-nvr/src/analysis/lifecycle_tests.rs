@@ -259,3 +259,64 @@ async fn idle_batches_and_sessions_without_storage_do_not_dispatch_blocking_jobs
     ));
     assert_eq!(session.commit_async(Vec::new()).now_or_never(), Some(true));
 }
+
+// @REQ-REC-004 @REQ-TRK-004
+#[tokio::test]
+async fn skipped_snapshots_are_counted_without_losing_the_timeline() {
+    use crate::recording::{Archive, Image, Snapshots};
+    let id = CameraId::new("door").expect("id");
+    let cfg = CorvetteConfig::from_yaml_str(
+        "cameras: {door: {enabled: false, record: {enabled: true, continuous_days: 1}}}",
+    )
+    .expect("config");
+    let cam = cfg.effective_camera_state(&id).expect("camera");
+    for (budget, skipped) in [(1, 2), (65_536, 0)] {
+        let root = tempfile::tempdir().expect("root");
+        let gate = Privacy::load_policy(root.path(), &id, true, false, false).expect("policy");
+        let archive = Archive::open(root.path(), &cfg.storage, budget).expect("archive");
+        let writer = ObjectWriter::new(gate.admitted().await, archive.db.clone(), None);
+        let mut session = session_with_lifecycle(&plan(&id), &id, 1_000);
+        let policy = Snapshots::configured(&archive, &cam).expect("enabled");
+        session.snapshots = Some(policy.capture(writer.clone()));
+        session.object_writer = Some(writer);
+        let mut stats = DecodeStats::default();
+        for pts_us in 1..=2 {
+            let run = Inference {
+                rows: vec![row().into()],
+                elapsed_us: 1,
+                pts_us,
+                image: Some(Image {
+                    frame: Arc::new(Luma {
+                        camera_id: id.clone(),
+                        generation: Arc::new(()),
+                        start_unix_us: 1_000,
+                        pts_us,
+                        stride: 2,
+                        height: 2,
+                        y: vec![90; 4],
+                    }),
+                    chroma: [vec![128], vec![128]],
+                }),
+            };
+            assert!(
+                session
+                    .apply_completion_async(&mut stats, 0, Some(run))
+                    .await
+            );
+        }
+        assert_eq!(stats.inference_runs, 2);
+        assert_eq!(stats.snapshots_skipped, skipped);
+        let object = session
+            .lifecycle
+            .as_ref()
+            .expect("lifecycle")
+            .sightings(session.feedback.tracker.as_ref().expect("tracker"))
+            .map(|(object, ..)| object.clone())
+            .next()
+            .expect("object");
+        assert_eq!(
+            archive.db.timeline(&id, &object).expect("timeline").len(),
+            1
+        );
+    }
+}
