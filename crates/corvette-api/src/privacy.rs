@@ -17,7 +17,15 @@ pub struct Lease {
     pub(crate) objects: Arc<crate::objects::Objects>,
     pub(crate) attributes: crate::attributes::Attributes,
     pub revoked: CancellationToken,
+    generation: u64,
     _active: watch::Receiver<()>,
+}
+
+impl Lease {
+    /// Identifies one privacy admission. Transport reconnects keep this value.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -138,6 +146,7 @@ impl Privacy {
                     objects: self.objects.clone(),
                     attributes: watch::Sender::new(None),
                     revoked: CancellationToken::new(),
+                    generation: state.generation,
                     _active: self.active.subscribe(),
                 }
             });

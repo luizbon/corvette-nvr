@@ -701,6 +701,15 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   exact-head gates, merge and `v0.2.0-alpha.20` preview evidence. No automatic
   identity recognition, pilot detection enablement or Frigate replacement.
 
+- [Draft PR: independent record/detect URL alignment](https://github.com/luizbon/corvette-nvr/issues/191)
+  references [#191](https://github.com/luizbon/corvette-nvr/issues/191)
+  (`REQ-REC-001/002`). Keep shared-source pointer and relative-PTS matching.
+  Independent sources use checked absolute microsecond intervals, admission
+  generations, stream epochs and exclusive rotation boundaries. Missing or
+  overflowing clocks do not match. Stale, cancelled, dropped or replacement
+  evidence does not enrich a new recording. See the PR for exact-head CRAP,
+  mutation, deduplication, CI and merge status. Field comparison remains open.
+
 ## After M2
 
 - **M3:** Build on #26 with session hardening and auditing. Use tracked events for review aggregation, complete MQTT parity and add notifications. Add previews, exports, cases, media reconciliation, WebRTC and Birdseye. Verify Home Assistant contracts and that referenced recordings survive retention.

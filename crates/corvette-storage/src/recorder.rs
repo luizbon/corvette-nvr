@@ -51,8 +51,30 @@ impl Default for SegmentLimits {
     }
 }
 
-/// Stream generation and inclusive first/last recorded sample PTS, in microseconds.
-pub type SampleSpan = (std::sync::Weak<VideoStream>, std::ops::RangeInclusive<i64>);
+/// Stream generation, relative sample bounds and an optional absolute interval.
+/// The absolute interval is half-open and uses each source's receive-time origin.
+pub struct SampleSpan {
+    pub video: std::sync::Weak<VideoStream>,
+    pub pts: std::ops::RangeInclusive<i64>,
+    pub absolute: Option<std::ops::Range<i64>>,
+}
+
+fn absolute_span(
+    video: &VideoStream,
+    start: i64,
+    last: i64,
+    duration: i64,
+) -> Option<std::ops::Range<i64>> {
+    if video.start_unix_us <= 0 {
+        return None;
+    }
+    let start = video.start_unix_us.checked_add(start)?;
+    let end = video
+        .start_unix_us
+        .checked_add(last)?
+        .checked_add(duration)?;
+    (start < end).then_some(start..end)
+}
 
 /// Keyframe-aligned fMP4 recorder. On I/O failure retry the same operation.
 pub struct SegmentRecorder {
@@ -65,6 +87,7 @@ pub struct SegmentRecorder {
     buffered_bytes: usize,
     start_us: i64,
     last_us: i64,
+    last_duration: i64,
     // Keep the published identity if syncing the directory fails.
     published: Option<NewRecordingSegment>,
 }
@@ -97,6 +120,7 @@ impl SegmentRecorder {
             buffered_bytes: 0,
             start_us: 0,
             last_us: 0,
+            last_duration: 0,
             published: None,
         })
     }
@@ -151,10 +175,13 @@ impl SegmentRecorder {
     /// Persisted second-rounded bounds can overlap across adjacent segments.
     pub fn sample_span(&self) -> Option<SampleSpan> {
         self.samples.first()?;
-        Some((
-            Arc::downgrade(self.video.as_ref()?),
-            self.start_us..=self.last_us,
-        ))
+        let video = self.video.as_ref()?;
+        let absolute = absolute_span(video, self.start_us, self.last_us, self.last_duration);
+        Some(SampleSpan {
+            video: Arc::downgrade(video),
+            pts: self.start_us..=self.last_us,
+            absolute,
+        })
     }
 
     /// At a hard limit, finish the decodable prefix and wait for a new keyframe.
@@ -190,6 +217,7 @@ impl SegmentRecorder {
             is_keyframe: packet.is_keyframe,
             payload: packet.payload.clone(),
         });
+        self.last_duration = i64::from(duration);
         self.last_us = packet.pts_us;
         self.buffered_bytes += packet.payload.len();
         Ok(rotated)
@@ -212,6 +240,7 @@ impl SegmentRecorder {
         let duration = sample_duration(self.last_us, packet.pts_us, self.cfg.timescale);
         if let Some(previous) = self.samples.last_mut() {
             previous.duration = duration;
+            self.last_duration = i64::from(duration);
         }
         let at_target = packet.is_keyframe && elapsed >= self.cfg.segment_duration_us;
         if at_target

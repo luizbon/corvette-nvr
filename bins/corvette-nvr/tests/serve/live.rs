@@ -589,6 +589,79 @@ async fn mobilenet_runs_on_shared_rtsp_without_changing_recording() {
     .expect("inference deadline");
 }
 
+// @REQ-REC-002 @REQ-ING-006
+#[tokio::test]
+async fn mobilenet_independent_rtsp_enriches_recording_retention() {
+    timeout(Duration::from_secs(90), async {
+        let root = tempfile::tempdir().expect("root");
+        let record = listener().await;
+        let detect = listener().await;
+        let path = root.path().join("config.yml");
+        fs::copy(
+            "../../crates/corvette-inference/fixtures/coral/mobilenet.tflite",
+            root.path().join("mobilenet.tflite"),
+        )
+        .expect("pinned model");
+        let client = fixture(root.path(), |port| {
+            config(port, record.local_addr().expect("record"), "")
+                .replace("segment_seconds: 2", "segment_seconds: 60")
+                .replace(
+                    "detect_fps: 7",
+                    "decode: true\n    mobilenet: true\n    motion: {threshold: 8}",
+                )
+                .replace(
+                    "}]",
+                    &format!(
+                        "}}, {{url: 'rtsp://{}/detect/', roles: [detect]}}]",
+                        detect.local_addr().expect("detect")
+                    ),
+                )
+        })
+        .await;
+        bootstrap(&path, PASSWORD, true);
+        let server = client.start(&path).await;
+        let cookie = client.session().await;
+        let mut rest = client.rest().await;
+        let units = [
+            (0, include_str!("black.idr.b64"), true),
+            (1, rtsp::PHOTO, true),
+            (4, rtsp::PHOTO, true),
+        ];
+        let mut recorded = rtsp::camera(&record, rtsp::PORTRAIT.into(), &units).await;
+        let mut detected = rtsp::camera(&detect, rtsp::PORTRAIT.into(), &units).await;
+        for seq in 4.. {
+            rtsp::send_units(
+                &mut recorded,
+                &[(u32::from(seq) + 1, rtsp::PHOTO, true)],
+                seq,
+            )
+            .await;
+            rtsp::send_units(
+                &mut detected,
+                &[(u32::from(seq) + 1, rtsp::PHOTO, true)],
+                seq,
+            )
+            .await;
+            let stats = rest.get("stats", &cookie, 200).await;
+            let door = &stats["cameras"]["door"];
+            assert_eq!(door["inference_errors"], 0, "{door}");
+            if door["inference_runs"] == 1 {
+                assert_eq!(door["detections"], 2, "{door}");
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        server.stop(Signal::TERM, true).await;
+        let tiers = recorded_tiers(root.path());
+        assert!(
+            tiers.iter().any(|tier| tier.1 > 0 && tier.2),
+            "independent detection did not enrich a recording: {tiers:?}"
+        );
+    })
+    .await
+    .expect("independent RTSP deadline");
+}
+
 // @REQ-ING-002 @REQ-ING-003 @REQ-REC-001 @REQ-MOT-001 @REQ-REC-002
 #[tokio::test]
 async fn hd_1080p_inter_frame_separates_decode_motion_skips_and_recording() {

@@ -82,11 +82,16 @@ segment keeps the longest applicable period, including `continuous_days`.
 `object_count` counts boxes, not unique tracks. This does not generate alerts.
 Check disk capacity before enabling analysis; emergency cleanup still applies.
 
-Separate detect URLs have independent clocks and do not extend retention yet.
-The recorder does not wait for analysis: late results can update the last 128
-segments of the active session. Skipped, cancelled or dropped analysis and
-recovery of unindexed files can leave only continuous coverage. There is no
-backfill. Set `continuous_days` for the minimum history you need.
+Separate detect URLs use checked absolute microsecond intervals derived from
+each source's first-frame receive-time origin. These origins are not a
+synchronized device clock. Missing, overflowing or ambiguous intervals do not
+match. Rotation keyframes form an exclusive boundary, so adjacent segments do
+not share one sample. Late results can update the last 128 segments of the
+active session only in the same admission and stream generation. Reconnects,
+privacy changes and replacement sources clear stale independent evidence.
+Skipped, cancelled or dropped analysis and recovery of unindexed files can
+leave only continuous coverage. There is no backfill. Set `continuous_days`
+for the minimum history you need.
 
 ## Optional CPU decoding
 

@@ -72,6 +72,16 @@ fn source(
     .map(Some)
 }
 
+fn independent_sources(
+    record: Option<&RtspIngestConfig>,
+    detect: Option<&RtspIngestConfig>,
+) -> bool {
+    match (record, detect) {
+        (Some(record), Some(detect)) => record.url != detect.url,
+        _ => false,
+    }
+}
+
 fn detect(cam: &EffectiveCameraConfig) -> Result<Option<RtspIngestConfig>, &'static str> {
     if !cam.decode {
         return Ok(None);
@@ -233,6 +243,11 @@ impl Cameras {
                     )
                 })
                 .transpose()?;
+            let independent = independent_sources(plan.as_ref(), detection.as_ref());
+            let activity = decode.as_mut().map(|plan| {
+                plan.reporter
+                    .subscribe(cfg.storage.queue_packets, independent)
+            });
             if let (Some(main), Some(config)) = (&plan, &detection)
                 && main.url != config.url
             {
@@ -261,10 +276,8 @@ impl Cameras {
                             cam.id.clone(),
                             &cam.record,
                             &cfg.storage,
-                            // A separate detect URL has its own media clock and bus.
-                            decode
-                                .as_mut()
-                                .map(|plan| plan.reporter.subscribe(cfg.storage.queue_packets)),
+                            // Separate detect URLs share evidence, not a media clock.
+                            activity,
                         )
                     })
                     .transpose()
@@ -409,6 +422,9 @@ impl Input {
     ) -> Result<(), RuntimeError> {
         let revoked = &lease.revoked;
         self.finalize().await?;
+        if let Some(recording) = &self.recording {
+            recording.admit(lease.generation());
+        }
         let bus = Arc::new(PacketBus::scoped(
             self.config.camera_id.clone(),
             revoked.clone(),

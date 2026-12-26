@@ -56,14 +56,17 @@ Review new or changed external heads against their issues and prior feedback.
 Coordinate conflicts without modifying the contributor's branch. Track review
 outcomes on GitHub; keep watching the active implementation PR independently.
 
-## Current product checkpoint · PR #207
+## Current product checkpoint · #191 draft
 
-- PR #206 merged at `24defabb1715524935bc8ccecd061faac74d0e65`; #192 is closed.
-  The separate RTSP issue #184 was resolved by #196. PR #207 adds live object
-  sub-labels to #60 and prepares the integrated `v0.2.0-alpha.20` event preview.
-  See the PR and issue for actual merge, release and isolated validation status.
-  Do not infer live qualification (#170), multi-camera throughput (#193), or
-  cross-stream retention (#191) from a synthetic lifecycle fixture.
+- PR #207 merged at `c9976462bdb30d5188f7b332048ec0259c7332b9`; #60 is closed.
+  PR #206 merged at `24defabb1715524935bc8ccecd061faac74d0e65`; #192 is closed.
+  The separate RTSP issue #184 was resolved by #196. See the PRs and issues for
+  actual merge, release and isolated validation status. Do not infer live
+  qualification (#170), multi-camera throughput (#193), or cross-stream
+  retention (#191) from a synthetic lifecycle fixture.
+- The #191 draft implements independent record/detect URL alignment with
+  admission generations and checked absolute intervals. It is not deployed;
+  field comparison and release validation remain separate.
 - M1 recorder and Live shipped. M2 detection/tracking is in progress. The pilot
   runs **v0.1.4** alongside Frigate. [#198](https://github.com/luizbon/corvette-nvr/issues/198)
   closed after the isolated alpha.19 trial and stable #201 backport of #200.
