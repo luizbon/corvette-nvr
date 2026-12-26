@@ -91,6 +91,7 @@ fn first_frame_after_gap_is_a_fresh_reference() {
         detector: Detector::default(),
         reporter: Default::default(),
         controls: None,
+        admission: 0,
     };
     let mut stats = DecodeStats::default();
     let source = Arc::new(());

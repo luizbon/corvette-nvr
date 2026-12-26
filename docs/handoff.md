@@ -56,8 +56,15 @@ Review new or changed external heads against their issues and prior feedback.
 Coordinate conflicts without modifying the contributor's branch. Track review
 outcomes on GitHub; keep watching the active implementation PR independently.
 
-## Current product checkpoint · object snapshots
+## Current product checkpoint · #191 review and object snapshots
 
+- [PR #209](https://github.com/luizbon/corvette-nvr/pull/209) implements
+  independent record/detect URL alignment with admission generations and
+  checked absolute intervals. Late independent reports cannot replace the
+  current source, and flush or gap boundaries do not invent coverage. It is not
+  deployed; field comparison and release validation remain separate. Do not
+  infer live qualification (#170) or multi-camera throughput (#193) from a
+  synthetic lifecycle fixture.
 - [#65](https://github.com/luizbon/corvette-nvr/issues/65): #208 added the clean
   WebP library and #210 live capture (`e849ff2`). The follow-up adds the scoped
   [JPEG route](../README.md#clean-snapshots) and targets `v0.2.0-alpha.21`.

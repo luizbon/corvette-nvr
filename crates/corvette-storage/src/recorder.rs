@@ -51,8 +51,23 @@ impl Default for SegmentLimits {
     }
 }
 
-/// Stream generation and inclusive first/last recorded sample PTS, in microseconds.
-pub type SampleSpan = (std::sync::Weak<VideoStream>, std::ops::RangeInclusive<i64>);
+/// Stream generation, relative sample bounds and an optional absolute interval.
+/// The absolute interval is half-open and uses each source's receive-time origin.
+pub struct SampleSpan {
+    pub video: std::sync::Weak<VideoStream>,
+    pub pts: std::ops::RangeInclusive<i64>,
+    pub absolute: Option<std::ops::Range<i64>>,
+}
+
+fn absolute_span(video: &VideoStream, start: i64, last: i64) -> Option<std::ops::Range<i64>> {
+    if video.start_unix_us <= 0 {
+        return None;
+    }
+    let start = video.start_unix_us.checked_add(start)?;
+    // Include the last sample's instant, never its inferred future duration.
+    let end = video.start_unix_us.checked_add(last)?.checked_add(1)?;
+    (start < end).then_some(start..end)
+}
 
 /// Keyframe-aligned fMP4 recorder. On I/O failure retry the same operation.
 pub struct SegmentRecorder {
@@ -151,10 +166,29 @@ impl SegmentRecorder {
     /// Persisted second-rounded bounds can overlap across adjacent segments.
     pub fn sample_span(&self) -> Option<SampleSpan> {
         self.samples.first()?;
-        Some((
-            Arc::downgrade(self.video.as_ref()?),
-            self.start_us..=self.last_us,
-        ))
+        let video = self.video.as_ref()?;
+        let absolute = absolute_span(video, self.start_us, self.last_us);
+        Some(SampleSpan {
+            video: Arc::downgrade(video),
+            pts: self.start_us..=self.last_us,
+            absolute,
+        })
+    }
+
+    /// Return an absolute end only for a normal keyframe rotation. A later
+    /// keyframe after a gap flushes the old segment without using this packet.
+    pub fn rotation_end(&self, packet: &Arc<EncodedPacket>, span: &SampleSpan) -> Option<i64> {
+        let video = packet.video.as_ref()?;
+        if !packet.is_keyframe || span.video.as_ptr() != Arc::as_ptr(video) {
+            return None;
+        }
+        let elapsed = packet.pts_us - *span.pts.start();
+        if elapsed < self.cfg.segment_duration_us
+            || elapsed >= self.cfg.segment_duration_us.saturating_mul(2)
+        {
+            return None;
+        }
+        video.start_unix_us.checked_add(packet.pts_us)
     }
 
     /// At a hard limit, finish the decodable prefix and wait for a new keyframe.
@@ -268,5 +302,42 @@ impl SegmentRecorder {
         self.samples.clear();
         self.buffered_bytes = 0;
         Ok(self.published.take())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used)]
+    use super::*;
+    use corvette_media::StreamDescriptor;
+
+    fn video(start_unix_us: i64) -> VideoStream {
+        VideoStream {
+            parameters: None,
+            start_unix_us,
+            descriptor: StreamDescriptor {
+                codec: MediaCodec::H264,
+                dimensions: None,
+                clock_rate: 90_000,
+                extradata: Default::default(),
+            },
+        }
+    }
+
+    // @REQ-REC-002
+    #[test]
+    fn absolute_span_stops_at_the_last_sample() {
+        let video = video(1_000_000);
+        assert_eq!(
+            absolute_span(&video, 0, 1_000_000),
+            Some(1_000_000..2_000_001)
+        );
+    }
+
+    // @REQ-REC-002
+    #[test]
+    fn absolute_span_rejects_missing_and_overflowing_clocks() {
+        assert_eq!(absolute_span(&video(0), 0, 1), None);
+        assert_eq!(absolute_span(&video(i64::MAX), 0, 1), None);
     }
 }

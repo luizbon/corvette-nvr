@@ -159,6 +159,7 @@ impl Writer {
             &mut self.activity,
             &mut self.pending,
             recorder,
+            Some(packet),
             |recorder| recorder.push_packet(packet),
         )
     }
@@ -169,18 +170,32 @@ impl Writer {
         activity: &mut Option<Activity>,
         pending: &mut Vec<NewRecordingSegment>,
         recorder: &mut SegmentRecorder,
+        packet: Option<&Arc<EncodedPacket>>,
         op: impl FnOnce(&mut SegmentRecorder) -> Result<Option<NewRecordingSegment>, StorageError>,
     ) -> Result<(), StorageError> {
         let span = activity.as_ref().and_then(|_| recorder.sample_span());
-        let Some(mut row) = op(recorder)? else {
-            return Ok(());
-        };
-        if let Some(activity) = activity {
-            let span =
-                span.ok_or_else(|| StorageError::InvalidConfig("missing recording span".into()))?;
-            row = activity.close(span, row);
+        if let Some(mut row) = op(recorder)? {
+            if let Some(activity) = activity.as_mut() {
+                let mut span = span
+                    .ok_or_else(|| StorageError::InvalidConfig("missing recording span".into()))?;
+                let rotation_end = packet.and_then(|packet| recorder.rotation_end(packet, &span));
+                if let (Some(absolute), Some(end)) = (span.absolute.as_mut(), rotation_end) {
+                    if absolute.start < end {
+                        absolute.end = end;
+                    } else {
+                        span.absolute = None;
+                    }
+                }
+                row = activity.close(span, row);
+            }
+            pending.push(row);
         }
-        pending.push(row);
+        if let (Some(activity), Some(video)) = (
+            activity.as_mut(),
+            packet.and_then(|packet| packet.video.as_ref()),
+        ) {
+            activity.follow(video);
+        }
         Ok(())
     }
 
@@ -201,6 +216,7 @@ impl Writer {
                 &mut self.activity,
                 &mut self.pending,
                 recorder,
+                None,
                 SegmentRecorder::flush,
             )?;
             self.recorder = None;
@@ -256,6 +272,26 @@ impl Recording {
         .map_err(|_| RuntimeError::WorkerFailed("recording task failed".into()))?
     }
 
+    pub(crate) fn admit(&self, generation: u64) {
+        let mut writer = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(activity) = &mut writer.activity {
+            activity.admit(generation);
+        }
+    }
+
+    pub(crate) fn invalidate(&self) {
+        let mut writer = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(activity) = &mut writer.activity {
+            activity.invalidate();
+        }
+    }
+
     pub(crate) async fn write(&self, packets: Vec<Arc<EncodedPacket>>) -> Result<(), RuntimeError> {
         self.disk(move |writer| {
             for packet in packets {
@@ -300,4 +336,146 @@ fn missing_volume_is_an_error_not_a_low_disk_signal() {
     let dir = tempfile::tempdir().expect("root");
     assert!(available(dir.path()).expect("volume statistics") > 1);
     assert!(available(&dir.path().join("absent")).is_err());
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used)]
+    use super::*;
+    use corvette_media::{MediaCodec, StreamDescriptor, VideoDimensions, VideoStream};
+
+    fn packet(video: &Arc<VideoStream>, pts_us: i64) -> Arc<EncodedPacket> {
+        Arc::new(EncodedPacket {
+            camera_id: CameraId::new("door").expect("camera"),
+            role: corvette_domain::StreamRole::Record,
+            codec: MediaCodec::H264,
+            video: Some(video.clone()),
+            pts_us,
+            dts_us: pts_us,
+            is_keyframe: true,
+            payload: vec![1].into(),
+        })
+    }
+
+    // @REQ-REC-002
+    #[test]
+    fn rotation_uses_an_exclusive_absolute_boundary() {
+        for (rotation_pts, detect_pts, expected) in [
+            (1_000_000, 1_000_000, 1),
+            (1_000_000, 1_500_000, 0),
+            (60_000_000, 30_000_000, 0),
+        ] {
+            let dir = tempfile::tempdir().expect("root");
+            let camera = CameraId::new("door").expect("camera");
+            let record = Arc::new(VideoStream {
+                parameters: None,
+                start_unix_us: 1_000_000,
+                descriptor: StreamDescriptor {
+                    codec: MediaCodec::H264,
+                    dimensions: Some(VideoDimensions::new(32, 32).expect("dimensions")),
+                    clock_rate: 90_000,
+                    extradata: vec![1, 66, 0, 10].into(),
+                },
+            });
+            let detect = Arc::new(VideoStream {
+                parameters: None,
+                start_unix_us: 500_000,
+                descriptor: record.descriptor.clone(),
+            });
+            let mut reporter = Reporter::default();
+            let mut activity = reporter.subscribe(2, true);
+            activity.admit(1);
+            reporter.observe(Some(&detect), 1);
+            reporter.report(Some(&detect), detect_pts, 1, Observation::Motion);
+            let mut recorder = SegmentRecorder::new(RecorderConfig {
+                camera_id: camera,
+                recordings_root: dir.path().to_path_buf(),
+                segment_duration_us: 1_000_000,
+                codec: MediaCodec::H264,
+                dimensions: VideoDimensions::new(32, 32).expect("dimensions"),
+                timescale: 90_000,
+                extradata: vec![1, 66, 0, 10].into(),
+            })
+            .expect("recorder");
+            let mut pending = Vec::new();
+            let mut activity = Some(activity);
+            Writer::capture(
+                &mut activity,
+                &mut pending,
+                &mut recorder,
+                Some(&packet(&record, 0)),
+                |recorder| recorder.push_packet(&packet(&record, 0)),
+            )
+            .expect("first packet");
+            Writer::capture(
+                &mut activity,
+                &mut pending,
+                &mut recorder,
+                Some(&packet(&record, rotation_pts)),
+                |recorder| recorder.push_packet(&packet(&record, rotation_pts)),
+            )
+            .expect("rotation");
+            assert_eq!(pending.len(), 1);
+            assert_eq!(pending[0].motion_count, expected);
+        }
+    }
+
+    // @REQ-REC-002 @REQ-ING-006
+    #[test]
+    fn first_segment_after_a_recording_gap_keeps_its_own_evidence() {
+        for independent in [true, false] {
+            let dir = tempfile::tempdir().expect("root");
+            let stream = |start_unix_us| {
+                Arc::new(VideoStream {
+                    parameters: None,
+                    start_unix_us,
+                    descriptor: StreamDescriptor {
+                        codec: MediaCodec::H264,
+                        dimensions: Some(VideoDimensions::new(32, 32).expect("dimensions")),
+                        clock_rate: 90_000,
+                        extradata: vec![1, 66, 0, 10].into(),
+                    },
+                })
+            };
+            let (first, second) = (stream(1_000_000), stream(10_000_000));
+            let detect = if independent {
+                stream(1_000_000)
+            } else {
+                second.clone()
+            };
+            let mut reporter = Reporter::default();
+            let mut activity = reporter.subscribe(2, independent);
+            activity.admit(1);
+            let mut recorder = SegmentRecorder::new(RecorderConfig {
+                camera_id: CameraId::new("door").expect("camera"),
+                recordings_root: dir.path().to_path_buf(),
+                segment_duration_us: 1_000_000,
+                codec: MediaCodec::H264,
+                dimensions: VideoDimensions::new(32, 32).expect("dimensions"),
+                timescale: 90_000,
+                extradata: vec![1, 66, 0, 10].into(),
+            })
+            .expect("recorder");
+            let (mut activity, mut pending) = (Some(activity), Vec::new());
+            let mut push = |next: Arc<EncodedPacket>| {
+                Writer::capture(
+                    &mut activity,
+                    &mut pending,
+                    &mut recorder,
+                    Some(&next),
+                    |recorder| recorder.push_packet(&next),
+                )
+                .expect("push");
+                pending.len()
+            };
+            assert_eq!(push(packet(&first, 0)), 0);
+            // The new stream closes the old segment and opens its own.
+            assert_eq!(push(packet(&second, 0)), 1);
+            reporter.observe(Some(&detect), 1);
+            let pts = if independent { 9_500_000 } else { 0 };
+            reporter.report(Some(&detect), pts, 1, Observation::Motion);
+            assert_eq!(push(packet(&second, 1_000_000)), 2);
+            assert_eq!(pending[1].motion_count, 1, "independent={independent}");
+        }
+    }
 }
