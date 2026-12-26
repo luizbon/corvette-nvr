@@ -1,7 +1,7 @@
 """Regression cases for the PR mutation selector (no Cargo build needed)."""
 import unittest
 
-from mutation import affected, changes
+from mutation import affected, changes, limits
 
 
 class Selection(unittest.TestCase):
@@ -38,3 +38,7 @@ class Selection(unittest.TestCase):
         extra = {'src/other.rs::Type::f'}
         self.assertTrue(self.matches(1, 3, 'src/other.rs', extra))
         self.assertFalse(self.matches(1, 3, 'src/file.rs', extra))
+
+    def test_cpu_limits_leave_room_and_stay_positive(self):
+        for cpus, tasks, threads in [(1, '1', '1'), (2, '1', '1'), (11, '5', '2'), (32, '16', '8')]:
+            self.assertEqual(limits(cpus), (['--jobs', '2', '--jobserver-tasks', tasks], threads))

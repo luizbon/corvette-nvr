@@ -1175,6 +1175,13 @@ just mutation --base origin/main crates/corvette-runtime/src/hardware.rs::Runtim
 just verify-requirements
 ```
 
+Mutation runs use nextest and the `mutants` Cargo profile, which optimises
+dependencies so real-model tests finish quickly. Two mutants run at a time at
+low priority, with builds and tests limited to about half the CPUs. Set
+`NEXTEST_TEST_THREADS` to change test threads. While iterating, check one
+function with `just mutation --base HEAD path.rs::Type::method` on a committed
+tree. The full selection is still required on the final head.
+
 ## Documentation
 
 - [Architecture Specification](docs/architecture.md)

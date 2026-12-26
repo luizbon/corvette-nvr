@@ -31,6 +31,16 @@ expect_used = "deny"
 [profile.dev.package.argon2]
 opt-level = 3
 
+# Mutation runs rebuild workspace crates constantly but dependencies once.
+# Unoptimised inference otherwise dominates every full test run.
+[profile.mutants]
+inherits = "test"
+debug = false
+incremental = false
+
+[profile.mutants.package."*"]
+opt-level = 1
+
 [workspace.dependencies]
 image-webp = "=0.2.5"
 image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }
