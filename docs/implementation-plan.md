@@ -701,7 +701,7 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   exact-head gates, merge and `v0.2.0-alpha.20` preview evidence. No automatic
   identity recognition, pilot detection enablement or Frigate replacement.
 
-- [Draft PR: independent record/detect URL alignment](https://github.com/luizbon/corvette-nvr/issues/191)
+- [PR #209: Independent record/detect URL alignment](https://github.com/luizbon/corvette-nvr/pull/209)
   references [#191](https://github.com/luizbon/corvette-nvr/issues/191)
   (`REQ-REC-001/002`). Keep shared-source pointer and relative-PTS matching.
   Independent sources use checked absolute microsecond intervals, admission

@@ -56,17 +56,15 @@ Review new or changed external heads against their issues and prior feedback.
 Coordinate conflicts without modifying the contributor's branch. Track review
 outcomes on GitHub; keep watching the active implementation PR independently.
 
-## Current product checkpoint · #191 draft and live snapshot capture
+## Current product checkpoint · #191 review and live snapshot capture
 
-- PR #207 merged at `c9976462bdb30d5188f7b332048ec0259c7332b9`; #60 is closed.
-  PR #206 merged at `24defabb1715524935bc8ccecd061faac74d0e65`; #192 is closed.
-  The separate RTSP issue #184 was resolved by #196. See the PRs and issues for
-  actual merge, release and isolated validation status. Do not infer live
-  qualification (#170), multi-camera throughput (#193), or cross-stream
-  retention (#191) from a synthetic lifecycle fixture.
-- The #191 draft implements independent record/detect URL alignment with
-  admission generations and checked absolute intervals. It is not deployed;
-  field comparison and release validation remain separate.
+- [PR #209](https://github.com/luizbon/corvette-nvr/pull/209) implements
+  independent record/detect URL alignment with admission generations and
+  checked absolute intervals. Late independent reports cannot replace the
+  current source, and flush or gap boundaries do not invent coverage. It is not
+  deployed; field comparison and release validation remain separate. Do not
+  infer live qualification (#170) or multi-camera throughput (#193) from a
+  synthetic lifecycle fixture.
 - [#65](https://github.com/luizbon/corvette-nvr/issues/65): PR #208 merged the
   clean WebP library at `6240123`. The follow-up on `feature/65-live-capture`
   wires it into `serve` with a shared memory budget, original-admission checks,
