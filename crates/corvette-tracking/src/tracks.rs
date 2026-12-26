@@ -77,6 +77,7 @@ pub struct Track {
     class_id: usize,
     bbox: BoundingBox,
     missed: u16,
+    fresh: bool,
     x: Axis,
     y: Axis,
     path: [Point; HISTORY],
@@ -99,6 +100,10 @@ impl Track {
     }
     pub fn score(&self) -> f32 {
         self.score
+    }
+    /// Confidence measured in the latest sample. None when only predicted or parked.
+    pub fn observed(&self) -> Option<f32> {
+        self.fresh.then_some(self.scores[0])
     }
     pub fn confirmed(&self) -> bool {
         self.confirmed
@@ -147,6 +152,7 @@ impl Track {
             class_id: d.class_id,
             bbox: d.bbox,
             missed: 0,
+            fresh: true,
             x: Axis {
                 position: x,
                 ..Axis::default()
@@ -168,6 +174,7 @@ impl Track {
     }
     fn observe(&mut self, d: Detection<'_>, floor: f32) {
         self.missed = 0;
+        self.fresh = true;
         self.bbox = d.bbox;
         let (x, y) = d.bbox.bottom_centre();
         if self.length == HISTORY {
@@ -359,6 +366,7 @@ impl Tracker {
             t.x.predict();
             t.y.predict();
             t.missed += 1;
+            t.fresh = false;
         }
         for (j, &d) in rows.iter().enumerate() {
             if !self.filter_for(d.label).accepts(d) {

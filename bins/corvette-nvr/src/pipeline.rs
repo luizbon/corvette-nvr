@@ -1,6 +1,6 @@
 //! Application wiring: one recorder subscription per effective recording source.
 use crate::analysis::Plan;
-use crate::recording::{Archive, Recording};
+use crate::recording::{Archive, Gallery, Recording};
 #[cfg(test)]
 use corvette_api::DecodeStats;
 use corvette_api::restream::{Mounts, Publisher};
@@ -39,6 +39,7 @@ pub(crate) struct Cameras {
     pub(crate) catalog: Arc<corvette_api::Catalog>,
     inputs: BTreeMap<CameraId, Option<Input>>,
     secondary: Workers,
+    gallery: Option<Gallery>,
 }
 
 fn source(
@@ -207,7 +208,7 @@ impl Cameras {
         let archive = plans
             .iter()
             .any(|(plan, ..)| plan.as_ref().is_some_and(|p| p.role == StreamRole::Record))
-            .then(|| Archive::open(base, &cfg.storage))
+            .then(|| Archive::open(base, &cfg.storage, profile.max_snapshot_bytes))
             .transpose()
             .map_err(|_| "cannot open recording storage")?;
         if let Some(store) = &archive {
@@ -227,7 +228,7 @@ impl Cameras {
                         slots.clone(),
                         feed.as_ref(),
                         authority.as_ref(),
-                        archive.as_ref().map(|store| store.db.clone()),
+                        archive.as_ref(),
                         #[cfg(unix)]
                         model.as_ref(),
                     )
@@ -291,6 +292,7 @@ impl Cameras {
             authority,
             inputs,
             secondary: Workers(secondary),
+            gallery: archive.map(|store| store.gallery.clone()),
             mounts: Arc::new(mounts),
             catalog,
         })
@@ -306,6 +308,12 @@ impl Cameras {
             .flatten()
             .filter_map(|i| i.recording.clone())
             .map(|recording| Arc::new(recording) as Arc<dyn FlushHook>)
+            // Recordings first: the shutdown deadline is shared.
+            .chain(
+                self.gallery
+                    .clone()
+                    .map(|gallery| Arc::new(gallery) as Arc<dyn FlushHook>),
+            )
             .collect()
     }
 }

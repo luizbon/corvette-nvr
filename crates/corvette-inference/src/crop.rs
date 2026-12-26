@@ -34,6 +34,21 @@ impl<'a> I420<'a> {
         Ok(Self { size, planes })
     }
 
+    /// The full picture as tightly packed RGB8, with the detector's conversion.
+    /// One allocation; the caller must reserve memory first.
+    pub fn rgb8(&self) -> std::sync::Arc<[u8]> {
+        let [y, u, v] = self.planes;
+        let width = self.size.0;
+        let mut out: std::sync::Arc<[u8]> = std::iter::repeat_n(0, y.len() * 3).collect();
+        if let Some(pixels) = std::sync::Arc::get_mut(&mut out) {
+            for (index, pixel) in pixels.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                let chroma = (index / width / 2) * width.div_ceil(2) + index % width / 2;
+                *pixel = rgb(y[index], u[chroma], v[chroma]);
+            }
+        }
+        out
+    }
+
     // Size and sample encoding come only from a validated model header.
     pub(super) fn prepare<T: Copy>(
         &self,
@@ -157,6 +172,20 @@ mod tests {
             right,
             bottom,
         }
+    }
+
+    // @REQ-REC-004
+    #[test]
+    fn full_picture_uses_each_pixels_own_chroma_on_odd_sizes() {
+        let y: Vec<u8> = (0..15).map(|i| 40 + i * 10).collect();
+        let u = [90, 100, 110, 120, 130, 140];
+        let v = [140, 130, 120, 110, 100, 90];
+        let out = I420::from_planes((5, 3), [&y, &u, &v]).expect("odd").rgb8();
+        let chroma = [0, 0, 1, 1, 2, 0, 0, 1, 1, 2, 3, 3, 4, 4, 5];
+        let expected: Vec<u8> = (0..15)
+            .flat_map(|i| rgb(y[i], u[chroma[i]], v[chroma[i]]))
+            .collect();
+        assert_eq!(out.as_ref(), expected);
     }
 
     // @REQ-DET-001 @REQ-SEC-009

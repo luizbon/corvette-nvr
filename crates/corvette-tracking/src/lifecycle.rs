@@ -1,7 +1,7 @@
 //! One projection per camera and tracker generation. Advance only via `tick`;
 //! crop planning still borrows the original tracker between samples.
 use crate::{Detection, MAX_DETECTIONS, Track, Tracker, valid_class_name};
-use corvette_domain::{CameraId, DomainEvent, Transition};
+use corvette_domain::{BoundingBox, CameraId, DomainEvent, Transition};
 use std::collections::BTreeMap;
 
 #[derive(Clone)]
@@ -139,6 +139,18 @@ impl Lifecycle {
         ))
     }
 
+    /// Confirmed objects measured in the latest sample, with that sample's
+    /// confidence. Never pairs a predicted position with the current picture.
+    pub fn sightings<'a>(
+        &'a self,
+        tracker: &'a Tracker,
+    ) -> impl Iterator<Item = (&'a CameraId, f32, BoundingBox)> {
+        tracker.active().iter().filter_map(|track| {
+            let object = self.objects.get(&track.id())?;
+            Some((&object.id, track.observed()?, track.bbox()))
+        })
+    }
+
     /// The stream clock used by every event from this lifecycle.
     pub fn start_us(&self) -> i64 {
         self.start_us
@@ -150,5 +162,44 @@ impl Lifecycle {
             .into_values()
             .map(|o| o.event(&self.camera, time_us, Transition::Gone))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used)]
+    use super::*;
+    use crate::Filter;
+
+    // @REQ-REC-004 @REQ-TRK-004
+    #[test]
+    fn sightings_exclude_tentative_and_merely_predicted_objects() {
+        let filter = Filter::new(0.0..=1., 0.0..=f32::MAX, 0.5).expect("filter");
+        let mut tracker = Tracker::new(4, 2, filter).expect("tracker");
+        let camera = CameraId::new("door").expect("camera");
+        let mut life = Lifecycle::new(camera, 0).expect("lifecycle");
+        let row = |confidence| Detection {
+            bbox: BoundingBox::new(0.1, 0.1, 0.5, 0.5).expect("box"),
+            class_id: 5,
+            label: "person",
+            confidence,
+        };
+        let seen = |life: &Lifecycle, tracker: &Tracker| -> Vec<_> {
+            life.sightings(tracker)
+                .map(|(id, score, bbox)| (id.clone(), score, bbox))
+                .collect()
+        };
+        life.tick(&mut tracker, 0, &[row(0.3)]);
+        assert!(seen(&life, &tracker).is_empty(), "tentative");
+        let visible = life.tick(&mut tracker, 1, &[row(0.9)]);
+        life.tick(&mut tracker, 2, &[row(0.8)]);
+        // The sample's own confidence, not the rolling median.
+        let expected = (visible[0].id.clone(), 0.8, row(0.8).bbox);
+        assert_eq!(seen(&life, &tracker), [expected]);
+        life.tick(&mut tracker, 3, &[]);
+        assert_eq!(tracker.active().len(), 1);
+        assert!(seen(&life, &tracker).is_empty(), "predicted only");
+        life.tick(&mut tracker, 4, &[row(0.6)]);
+        assert_eq!(seen(&life, &tracker)[0].1, 0.6);
     }
 }

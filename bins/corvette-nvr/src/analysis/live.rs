@@ -1,6 +1,6 @@
 //! A bounded CPU detector pool shared across cameras. Reserve a free slot
 //! before handing off any planes.
-use super::{Arc, Crop, DecodeStats, Inference, JoinSet, Masks, elapsed};
+use super::{Arc, Crop, DecodeStats, Image, Inference, JoinSet, Masks, elapsed};
 use corvette_inference::{I420, ModelError, OwnedDetection, legacy::MobileNet};
 use corvette_tracking::Rect;
 use std::{
@@ -81,6 +81,10 @@ impl Worker {
                     rows,
                     elapsed_us: elapsed(start),
                     pts_us: frame.pts_us,
+                    image: Some(Image {
+                        frame,
+                        chroma: [u, v],
+                    }),
                 })
             });
             return;

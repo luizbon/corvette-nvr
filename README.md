@@ -328,21 +328,32 @@ Persistence does not depend on HTTPS or the catalog allowlist. There is no HTTP
 timeline route. An administrator can [label an active object](#live-object-sub-labels).
 Automatic enrichment and sustained field qualification are separate.
 
-#### Clean snapshots (storage library only)
+#### Clean snapshots
 
-`corvette_storage::snapshot::BestSnapshot` selects one clean, tightly packed
-RGB8 frame per object. The highest score wins; ties keep the first observation.
-The caller can share an `Arc<[u8]>` across tracks. Each candidate is limited to
-4,096 pixels per side and 2,073,600 pixels total. Only allocate a selector for
-an enabled event. The caller must separately bound total outstanding work.
+With MobileNet enabled on a camera that records continuously, `serve` keeps the
+clearest frame of each confirmed object and stores it when the object leaves or
+the stream ends. This is on by default for those cameras; set
+`snapshots: {enabled: false}` globally under `defaults` or per camera to opt out.
+`quality` 1–99 uses lossy WebP (default 60) and 100 is lossless.
 
-Call `publish` on a blocking worker at finalization. It returns the winning
-frame time, score and box for indexing. An empty selection writes nothing.
-Quality 1–99 uses lossy WebP and 100 is lossless. Only the unannotated
-`<camera>/<camera>-<id>-clean.webp` is published under the recording root;
-a pre-existing file is never overwritten. There is no JPEG or metadata sidecar.
-This library does **not** yet enable snapshot capture in `serve`, persist the
-returned metadata, expire images or serve `/api/events/<id>/snapshot.jpg`.
+- One unannotated `<camera>/<camera>-<id>-clean.webp` per object is written under
+  the recording root and never overwritten. Its time, score and box are in the
+  `object_snapshots` table of `index.sqlite`. There is no JPEG or sidecar.
+- A frame replaces the retained one only if the detector's confidence in that
+  sample is higher. The picture is the exact one the detector saw.
+- Unpublished frames share one memory budget across cameras: 24 MiB on EcoLegacy,
+  72 MiB on Balanced and 192 MiB on HighThroughput. One image is encoded at a
+  time, off the analysis and recording paths. Frames over budget or above
+  2,073,600 pixels are skipped and counted in `snapshots_skipped` in `/api/stats`.
+- A privacy hold discards frames not yet published, including after a resume.
+  An image already being written may finish, as with object events.
+- Images expire after the longer of `detections_days` and `continuous_days`, with
+  at most 2,048 per camera. Recordings take priority: no new image is stored when
+  free space is below 256 MiB. Emergency cleanup does not delete images early.
+- A crash loses unpublished frames and can leave an index row without a file.
+
+There is no HTTP route for these images yet: `/api/events/<id>/snapshot.jpg`
+with camera grants and bounded rendering is separate work in #65.
 
 #### INT8 color crops
 

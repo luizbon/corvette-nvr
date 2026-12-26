@@ -49,6 +49,7 @@ pub struct DecodeStats {
     pub inference_errors: u64,
     pub inference_us: u64,
     pub detections: u64,
+    pub snapshots_skipped: u64,
     pub errors: u64,
     pub dropped: u64,
 }
@@ -108,6 +109,7 @@ impl Camera {
             "inference_runs":decode.inference_runs, "inference_busy":decode.inference_busy,
             "inference_errors":decode.inference_errors, "inference_us":decode.inference_us,
             "detections":decode.detections,
+            "snapshots_skipped":decode.snapshots_skipped,
             "decoded_frames":decode.frames,
             "keyframe_frames":decode.keyframe_frames,"inter_frames":decode.inter_frames,
             "decode_errors":decode.errors, "decode_dropped":decode.dropped,

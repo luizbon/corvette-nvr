@@ -1,6 +1,8 @@
 //! Synchronous recording operations, always called at startup or on blocking workers.
 mod activity;
+mod gallery;
 pub(crate) use activity::{Activity, Observation, Reporter};
+pub(crate) use gallery::{Capture, Gallery, Image, Improvement, Snapshots};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -16,9 +18,12 @@ use corvette_storage::{
     reap_segments,
 };
 
+const LOW_DISK_BYTES: u64 = 268_435_456;
+
 pub(crate) struct Archive {
     root: PathBuf,
     pub(crate) db: Arc<StorageDb>,
+    pub(crate) gallery: Gallery,
     // Recovery may remove partial files. Exclude a second writer until the last I/O completes.
     _lock: File,
 }
@@ -32,7 +37,11 @@ fn child(root: &Path, name: &Path) -> Result<PathBuf, StorageError> {
 }
 
 impl Archive {
-    pub(crate) fn open(base: &Path, cfg: &StorageConfig) -> Result<Arc<Self>, StorageError> {
+    pub(crate) fn open(
+        base: &Path,
+        cfg: &StorageConfig,
+        snapshot_bytes: usize,
+    ) -> Result<Arc<Self>, StorageError> {
         let root = child(base, &cfg.directory)?;
         fs::create_dir_all(&root)?;
         let lock = File::options()
@@ -53,9 +62,17 @@ impl Archive {
         Ok(Arc::new(Self {
             root,
             db: Arc::new(db),
+            gallery: Gallery::new(snapshot_bytes),
             _lock: lock,
         }))
     }
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
 }
 
 fn retention(policy: &RecordDefaults) -> RetentionConfig {
@@ -64,7 +81,7 @@ fn retention(policy: &RecordDefaults) -> RetentionConfig {
         motion_days: policy.motion_days,
         alerts_days: policy.alerts_days,
         detections_days: policy.detections_days,
-        emergency_free_min_bytes: 268_435_456,
+        emergency_free_min_bytes: LOW_DISK_BYTES,
         emergency_high_water_bytes: 536_870_912,
     }
 }
@@ -96,17 +113,18 @@ struct Writer {
 impl Writer {
     fn reap(&self) -> Result<(), StorageError> {
         let root = &self.archive.root;
-        let now = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap_or_default();
+        let now = unix_now();
         reap_segments(
             &self.archive.db,
             root,
             &self.camera,
             &self.policy,
-            now.as_secs() as i64,
+            now,
             available(root)?,
         )?;
+        self.archive
+            .db
+            .reap_snapshots(root, &self.camera, &self.policy, now)?;
         Ok(())
     }
 

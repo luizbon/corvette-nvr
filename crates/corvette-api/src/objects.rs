@@ -2,7 +2,7 @@
 //! A queued notification holds a cancellation token, never an active lease.
 use crate::{Lease, MqttCamera};
 use corvette_domain::{CameraId, DomainEvent};
-use corvette_storage::{StorageDb, StorageError};
+use corvette_storage::{RetentionConfig, StorageDb, StorageError, snapshot::BestSnapshot};
 use futures_util::{
     StreamExt,
     stream::{self, BoxStream, SelectAll},
@@ -73,6 +73,34 @@ impl ObjectWriter {
                 |item| async move { item.ok().map(|delivery| delivery.event.as_ref().clone()) },
             )
             .boxed()
+    }
+
+    /// Cancelled when this admission ends. Await it instead of holding the
+    /// writer in a queue, which would delay the hold.
+    pub fn revoked(&self) -> CancellationToken {
+        self.lease.revoked.clone()
+    }
+
+    /// Blocking. False when the admission ended first: an unpublished frame is
+    /// discarded, even if the camera has since resumed. As with a timeline
+    /// commit, a publication already running may finish during a hold.
+    pub fn publish_snapshot(
+        &self,
+        root: &std::path::Path,
+        best: &BestSnapshot,
+        policy: &RetentionConfig,
+        now_unix_s: i64,
+    ) -> Result<bool, StorageError> {
+        if self.lease.revoked.is_cancelled() {
+            return Ok(false);
+        }
+        if best.camera() != &self.lease.objects.camera {
+            return Err(StorageError::InvalidConfig("inadmissible snapshot".into()));
+        }
+        let published = self.db.publish_snapshot(root, best)?.is_some();
+        self.db
+            .reap_snapshots(root, best.camera(), policy, now_unix_s)?;
+        Ok(published)
     }
 
     pub fn commit(&self, batch: &[DomainEvent]) -> Result<(), StorageError> {
@@ -160,6 +188,64 @@ mod tests {
     use corvette_domain::Transition;
     use futures_util::StreamExt;
     use tokio::time::{Duration, timeout};
+
+    // @REQ-REC-004 @REQ-ING-006
+    #[test]
+    fn snapshots_follow_the_original_admission_and_camera() {
+        use corvette_domain::BoundingBox;
+        use corvette_storage::snapshot::FrameInfo;
+        let root = tempfile::tempdir().expect("root");
+        let id = CameraId::new("door").expect("camera");
+        let db = Arc::new(StorageDb::open_in_memory().expect("db"));
+        let policy = RetentionConfig {
+            continuous_days: 0,
+            motion_days: 0,
+            detections_days: 1,
+            alerts_days: 0,
+            emergency_free_min_bytes: 0,
+            emergency_high_water_bytes: 0,
+        };
+        let best = |camera: &str, object: &str, time_us| {
+            let mut best = BestSnapshot::new(
+                CameraId::new(camera).expect("camera"),
+                CameraId::new(object).expect("object"),
+                100,
+            )
+            .expect("policy");
+            let bbox = BoundingBox::new(0., 0., 1., 1.).expect("box");
+            let info = FrameInfo {
+                time_us,
+                score: 0.5,
+                bbox,
+            };
+            best.consider(info, (1, 1), [9; 3].into()).expect("frame");
+            best
+        };
+        let gate = Privacy::load(root.path(), &id, true, false).expect("policy");
+        let lease = gate.acquire().expect("ready on load");
+        let writer = ObjectWriter::new(lease.clone(), db.clone(), None);
+        let publish =
+            |best: &BestSnapshot, now| writer.publish_snapshot(root.path(), best, &policy, now);
+        let file = |object: &str| {
+            root.path()
+                .join(format!("door/door-{object}-clean.webp"))
+                .is_file()
+        };
+        assert!(publish(&best("yard", "a", 0), 0).is_err());
+        assert!(!root.path().join("yard").exists());
+        assert!(publish(&best("door", "a", 0), 0).expect("admitted"));
+        assert!(file("a"));
+        // A later publication also expires this camera's older images.
+        assert!(publish(&best("door", "b", 90_000_000_000), 90_000).expect("next day"));
+        assert!(!file("a") && file("b"));
+        assert!(!writer.revoked().is_cancelled());
+        lease.revoked.cancel();
+        assert!(writer.revoked().is_cancelled());
+        assert!(!publish(&best("door", "c", 90_000_000_000), 90_000).expect("held"));
+        assert!(!file("c"));
+        let held = CameraId::new("c").expect("object");
+        assert_eq!(db.snapshot(&id, &held).expect("index"), None);
+    }
 
     // @REQ-TRK-004 @REQ-ING-006
     #[tokio::test]

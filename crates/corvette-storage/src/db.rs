@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::sync::{Mutex, RwLock};
 pub mod events;
+mod snapshots;
 mod timeline;
 
 use corvette_domain::CameraId;
@@ -105,6 +106,7 @@ impl StorageDb {
         )?;
         conn.execute_batch(events::SCHEMA)?;
         conn.execute_batch(timeline::SCHEMA)?;
+        conn.execute_batch(snapshots::SCHEMA)?;
         Ok(Self {
             conn: Mutex::new(conn),
             retention: RwLock::new(()),

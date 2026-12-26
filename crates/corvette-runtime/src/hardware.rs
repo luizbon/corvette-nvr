@@ -42,6 +42,8 @@ pub struct RuntimeProfile {
     pub max_concurrent_decodes: usize,
     /// Maximum concurrent live detector instances.
     pub max_concurrent_inferences: usize,
+    /// RGB bytes retained for unpublished snapshots across all cameras.
+    pub max_snapshot_bytes: usize,
 }
 
 impl RuntimeProfile {
@@ -55,6 +57,7 @@ impl RuntimeProfile {
                 default_eco_keyframe_idle: true,
                 max_concurrent_decodes: 1,
                 max_concurrent_inferences: 1,
+                max_snapshot_bytes: 25_165_824,
             },
             HardwareTier::Balanced => Self {
                 tier,
@@ -62,6 +65,7 @@ impl RuntimeProfile {
                 default_eco_keyframe_idle: true,
                 max_concurrent_decodes: 2,
                 max_concurrent_inferences: logical_cores.clamp(1, 4),
+                max_snapshot_bytes: 75_497_472,
             },
             HardwareTier::HighThroughput => Self {
                 tier,
@@ -69,6 +73,7 @@ impl RuntimeProfile {
                 default_eco_keyframe_idle: false,
                 max_concurrent_decodes: logical_cores.clamp(2, 16),
                 max_concurrent_inferences: logical_cores.clamp(2, 16),
+                max_snapshot_bytes: 201_326_592,
             },
         }
     }
@@ -195,18 +200,23 @@ mod tests {
         assert!(eco.default_eco_keyframe_idle);
         assert_eq!(eco.max_concurrent_decodes, 1);
         assert_eq!(eco.max_concurrent_inferences, 1);
+        // Four 1080p RGB frames: replacing a best frame briefly needs two.
+        assert!(eco.max_snapshot_bytes >= 4 * 1920 * 1080 * 3);
+        assert_eq!(eco.max_snapshot_bytes, 25_165_824);
 
         let balanced = RuntimeProfile::for_tier(HardwareTier::Balanced, 8);
         assert_eq!(balanced.worker_threads, 4);
         assert!(balanced.default_eco_keyframe_idle);
         assert_eq!(balanced.max_concurrent_decodes, 2);
         assert_eq!(balanced.max_concurrent_inferences, 4);
+        assert_eq!(balanced.max_snapshot_bytes, 75_497_472);
 
         let high = RuntimeProfile::for_tier(HardwareTier::HighThroughput, 32);
         assert_eq!(high.worker_threads, 32);
         assert!(!high.default_eco_keyframe_idle);
         assert_eq!(high.max_concurrent_decodes, 16);
         assert_eq!(high.max_concurrent_inferences, 16);
+        assert_eq!(high.max_snapshot_bytes, 201_326_592);
 
         assert_eq!(bytes_to_mib(8 * 1024 * 1024), 8);
         let host = probe_host_capabilities();

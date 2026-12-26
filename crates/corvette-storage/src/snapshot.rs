@@ -15,6 +15,9 @@ pub struct FrameInfo {
     pub bbox: BoundingBox,
 }
 
+/// Largest accepted picture (1080p). Check it before converting a frame.
+pub const MAX_PIXELS: usize = 2_073_600;
+
 struct Candidate {
     info: FrameInfo,
     width: u32,
@@ -33,6 +36,10 @@ impl Candidate {
             .encode(&self.rgb, self.width, self.height, ColorType::Rgb8)
             .map_err(io::Error::other)
     }
+}
+
+pub(crate) fn file_name(camera: &CameraId, object: &CameraId) -> String {
+    format!("{camera}-{object}-clean.webp")
 }
 
 /// Allocate only for an enabled event. Frames may be shared across tracks.
@@ -58,6 +65,19 @@ impl BestSnapshot {
         })
     }
 
+    pub fn camera(&self) -> &CameraId {
+        &self.camera
+    }
+
+    pub fn object(&self) -> &CameraId {
+        &self.object
+    }
+
+    /// The current winner, if any.
+    pub fn info(&self) -> Option<FrameInfo> {
+        self.best.as_ref().map(|frame| frame.info)
+    }
+
     /// Accept tightly packed RGB8. First arrival wins ties. Bounds precede
     /// arithmetic: each retained buffer is at most 1920 × 1080 × 3 bytes.
     pub fn consider(
@@ -72,7 +92,7 @@ impl BestSnapshot {
             ));
         }
         if !matches!((width, height), (1..=4096, 1..=4096))
-            || width * height > 2_073_600
+            || (width * height) as usize > MAX_PIXELS
             || rgb.len() != (width * height * 3) as usize
         {
             return Err(StorageError::InvalidConfig(
@@ -103,7 +123,7 @@ impl BestSnapshot {
         };
         let dir = camera_dir(root, &self.camera)?;
         fs::create_dir_all(&dir)?;
-        let path = dir.join(format!("{}-{}-clean.webp", self.camera, self.object));
+        let path = dir.join(file_name(&self.camera, &self.object));
         let temp = stage(&dir, |out| frame.encode(out, self.quality))?;
         temp.persist_noclobber(path).map_err(|e| e.error)?;
         #[cfg(unix)]

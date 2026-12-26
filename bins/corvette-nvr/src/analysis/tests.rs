@@ -23,6 +23,7 @@ fn completions_are_cumulative_until_a_gap_invalidates_the_worker() {
             rows,
             elapsed_us,
             pts_us: 42,
+            image: None,
         })
     };
     for result in [run(2, 123), None, run(3, 456)] {
@@ -77,6 +78,7 @@ fn first_frame_after_gap_is_a_fresh_reference() {
         lifecycle: None,
         attributes: None,
         object_writer: None,
+        snapshots: None,
         last_pts_us: None,
         decoder: VideoDecoder::new(DecodeBackend::Cpu),
         feedback: Feedback {
@@ -336,6 +338,7 @@ fn live_completions_apply_label_bounds_and_start_fresh_generations() {
         rows,
         elapsed_us: 1,
         pts_us,
+        image: None,
     };
     session.apply_completion(
         &mut stats,
@@ -497,6 +500,7 @@ fn quiet_frames_recheck_parked_tracks_on_deadline() {
                 rows: vec![row],
                 elapsed_us: 1,
                 pts_us: 0,
+                image: None,
             }),
         );
         assert!(session.feedback.tracker.as_ref().expect("tracker").active()[0].stationary());

@@ -56,25 +56,24 @@ Review new or changed external heads against their issues and prior feedback.
 Coordinate conflicts without modifying the contributor's branch. Track review
 outcomes on GitHub; keep watching the active implementation PR independently.
 
-## Current product checkpoint · PR #208
+## Current product checkpoint · live snapshot capture
 
-- PR #207 merged at `c9976462bdb30d5188f7b332048ec0259c7332b9`.
-  [Alpha.20 on the old host](https://github.com/luizbon/corvette-nvr/issues/60#issuecomment-8079363160)
-  closed #60. The isolated public fixture verified ordered events and five-second
-  pre-capture. The trial was removed. It did not qualify detection on real feeds.
-- PR #208 starts [#65](https://github.com/luizbon/corvette-nvr/issues/65) with
-  a clean WebP storage library, not live capture. Before wiring it into `serve`,
-  bound aggregate candidate memory and encode work, check the original privacy
-  admission, and plan indexed metadata and expiry. Keep the JPEG route closed
+- [#65](https://github.com/luizbon/corvette-nvr/issues/65): PR #208 merged the
+  clean WebP library at `6240123`. The follow-up on `feature/65-live-capture`
+  wires it into `serve` with a shared memory budget, original-admission checks,
+  an index and expiry. See [clean snapshots](../README.md#clean-snapshots).
+  Next: the authorised, bounded JPEG route with `X-Frame-Time`. Keep it closed
   until camera grants and rendering limits are enforced. Refresh notices for the
-  new codec and transitive dependencies before the next release.
+  WebP codec and its transitive dependencies before the next release.
+- [Alpha.20 on the old host](https://github.com/luizbon/corvette-nvr/issues/60#issuecomment-8079363160)
+  closed #60 with an isolated public fixture. It did not qualify real feeds.
 - M1 recorder and Live shipped. M2 detection/tracking is in progress. The pilot
   runs **v0.1.4** alongside Frigate. [#198](https://github.com/luizbon/corvette-nvr/issues/198)
   closed after the isolated alpha.19 trial and stable #201 backport of #200.
   See the final issue comment for deployment evidence and rollback.
 - [#191](https://github.com/luizbon/corvette-nvr/issues/191) targets activity
-  retention. Coordinate the [independent-input follow-up](https://github.com/luizbon/corvette-nvr/issues/191#issuecomment-8079275452)
-  before editing. Verify [shared inputs](../README.md#activity-retention-on-shared-streams)
+  retention. @cjdell has the [independent-input follow-up](https://github.com/luizbon/corvette-nvr/issues/191#issuecomment-8079275452);
+  do not start it in parallel. Verify [shared inputs](../README.md#activity-retention-on-shared-streams)
   separately from independent detect clocks. Do not raise the live retention
   policy, enable pilot analysis or force a live reaper for a comparison.
 - Alpha.14 confirmed H.264 VA-API on the
