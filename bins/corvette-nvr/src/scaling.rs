@@ -231,6 +231,18 @@ mod tests {
         assert!(wall >= pause / 2 && wall < 3 * pause, "{wall:?}");
     }
 
+    // @REQ-FND-001
+    #[test]
+    fn an_unwritable_report_is_a_failure() {
+        let args = ["../../crates/corvette-inference/fixtures/coral", "1"].map(str::to_owned);
+        let (mut full, mut err) = ([0_u8; 0], Vec::new());
+        assert_eq!(
+            run(&args, &mut full.as_mut_slice(), &mut err),
+            Some(ExitCode::FAILURE)
+        );
+        assert!(err.is_empty());
+    }
+
     // @REQ-FND-001 @REQ-DET-003
     #[test]
     fn both_graph_modes_report_verified_concurrent_calls() {
