@@ -735,6 +735,18 @@ install Chrome, run `cargo test --locked --release -p corvette-nvr --test serve 
 then `npm test` in `web/`. The fixture needs a non-loopback local interface,
 uses temporary certificates and exercises the release binary, not a dev server.
 
+## Watching recordings
+
+Open **Recordings** in the dashboard, then pick a camera and a time. **Latest**
+opens the newest footage. The bar covers one hour: solid where footage exists,
+hatched where it does not. Drag it to seek. Playback skips gaps and says so.
+
+Recordings are sent as stored, without decoding or transcoding, so the browser
+must support the camera's codec. They have no audio. The newest segment appears
+once it is complete; choose **Latest** again to load it. A connection lasts at
+most 30 seconds, so a link too slow to fetch one segment in that time cannot
+play it. A privacy hold stops new recording but does not hide stored footage.
+
 ## Authenticated REST and WebSockets
 
 Use the login cookie above on the same HTTPS listener. Optionally add
@@ -750,6 +762,8 @@ not recording. Viewers can never exceed this limit.
 | `/api/stats` | Service uptime and per-camera watchdog status, counters and quality. `camera_fps` averages frame intervals using stream timestamps since connection; idle, stalled and disconnected cameras report zero. |
 | `/api/events?cameras=driveway&limit=10` | Custom events, newest first. Optional `cameras` (alias `camera`) takes `all` or comma-separated visible IDs; `limit` is 1–65535 (default 100). |
 | `/api/{camera}/recordings` | Up to 100 indexed segments, newest first, with `camera`, `start_time` and `end_time` in Unix seconds. No file paths or media bytes. |
+| `/api/{camera}/recordings?start=S&end=E` | Segments overlapping that range, oldest first. Both bounds are Unix seconds, at most one hour apart. |
+| `/api/{camera}/recordings/{start}-{end}.mp4` | One segment as fMP4, addressed by its listed bounds. 404 when it has expired; 503 when four downloads are already running. |
 
 Unknown query parameters return 400. An inaccessible or unknown camera in the
 events filter returns 403. These endpoints implement the M1 subset, not all

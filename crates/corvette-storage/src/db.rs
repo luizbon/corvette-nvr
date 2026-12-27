@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::sync::{Mutex, RwLock};
 pub mod events;
+mod playback;
 mod snapshots;
 mod timeline;
 

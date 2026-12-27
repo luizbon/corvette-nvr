@@ -41,6 +41,10 @@ pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/events", get(events))
         .route("/api/events/{id}/snapshot.jpg", get(crate::snapshots::jpeg))
         .route("/api/{camera}/recordings", get(recordings))
+        .route(
+            "/api/{camera}/recordings/{clip}",
+            get(crate::playback::clip),
+        )
 }
 
 async fn live_view(
@@ -88,9 +92,10 @@ async fn events(
 async fn recordings(
     Extension(view): View,
     Path(camera): Path<CameraId>,
-    _: Query<NoParams>,
+    params: Result<Query<crate::playback::Params>, QueryRejection>,
 ) -> Result<Json<Value>, StatusCode> {
-    view.recordings(camera).await.map(Json)
+    let Query(params) = params.map_err(|_| StatusCode::BAD_REQUEST)?;
+    view.recordings(camera, params.range()?).await.map(Json)
 }
 
 pub(crate) async fn privacy(

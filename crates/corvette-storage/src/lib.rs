@@ -1,5 +1,6 @@
 //! Pre-capture GOP ring buffer, direct-to-disk fMP4 segmenter, SQLite WAL, and tiered retention.
 
+pub mod clip;
 pub mod db;
 pub mod pre_capture;
 pub mod recorder;

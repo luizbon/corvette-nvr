@@ -62,6 +62,104 @@ async fn favorites_survive_login_but_never_cross_camera_or_account_boundaries() 
     server.stop(Signal::TERM, true).await;
 }
 
+/// Announce the fixture, then serve until Playwright closes stdin.
+async fn browse(dir: &std::path::Path, client: &Client) {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let cert = STANDARD.encode(fs::read(dir.join("chain.pem")).expect("certificate"));
+    println!("BROWSER https://{} {cert}", client.addr);
+    tokio::task::spawn_blocking(|| std::io::stdin().read_line(&mut String::new()))
+        .await
+        .expect("stdin task")
+        .expect("stdin");
+}
+
+/// Write native segments of synthetic black video at two frames per second.
+/// `clock_us` is the camera's stream time of the first frame.
+fn archive(root: &std::path::Path, wide: bool, start_s: i64, clock_us: i64, seconds: i64) {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use corvette_media::{
+        EncodedPacket, MediaCodec, StreamDescriptor, VideoDimensions, VideoStream,
+    };
+    use corvette_storage::{RecorderConfig, SegmentRecorder};
+    let decode = |text: &str| STANDARD.decode(text).expect("fixture NAL");
+    let (sps, idr, width) = if wide {
+        (rtsp::AVC[6].1, rtsp::AVC[8].1, 64)
+    } else {
+        ("Z0LACtkJbARAAAADAEAAAAMBA8SJkg==", rtsp::AVC[0].1, 32)
+    };
+    let (sps, pps) = (decode(sps), decode("aMuDyyA="));
+    let mut avcc = vec![1, sps[1], sps[2], sps[3], 0xff, 0xe1, 0, sps.len() as u8];
+    avcc.extend_from_slice(&sps);
+    avcc.extend_from_slice(&[1, 0, pps.len() as u8]);
+    avcc.extend_from_slice(&pps);
+    let camera = CameraId::new("door").expect("camera");
+    let descriptor = StreamDescriptor {
+        codec: MediaCodec::H264,
+        dimensions: Some(VideoDimensions::new(width, 32).expect("size")),
+        clock_rate: 90_000,
+        extradata: Bytes::from(avcc),
+    };
+    let mut recorder = SegmentRecorder::new(RecorderConfig {
+        camera_id: camera.clone(),
+        recordings_root: root.to_path_buf(),
+        segment_duration_us: 10_000_000,
+        codec: descriptor.codec,
+        dimensions: descriptor.dimensions.expect("size"),
+        timescale: descriptor.clock_rate,
+        extradata: descriptor.extradata.clone(),
+    })
+    .expect("recorder");
+    let video = std::sync::Arc::new(VideoStream {
+        parameters: None,
+        start_unix_us: start_s * 1_000_000 - clock_us,
+        descriptor,
+    });
+    let nal = decode(idr);
+    let mut payload = (nal.len() as u32).to_be_bytes().to_vec();
+    payload.extend_from_slice(&nal);
+    for frame in 0..seconds * 2 {
+        let pts_us = clock_us + frame * 500_000;
+        let packet = EncodedPacket {
+            camera_id: camera.clone(),
+            role: corvette_domain::StreamRole::Record,
+            codec: MediaCodec::H264,
+            video: Some(video.clone()),
+            pts_us,
+            dts_us: pts_us,
+            is_keyframe: true,
+            payload: payload.clone().into(),
+        };
+        recorder
+            .push_packet(&std::sync::Arc::new(packet))
+            .expect("sample");
+    }
+    recorder.flush().expect("flush");
+}
+
+// @REQ-REC-008: twenty seconds, one minute without footage, then ten seconds
+// after a reconnect with a restarted clock and another resolution.
+#[tokio::test]
+#[ignore = "driven by web/tests/recordings.spec.ts"]
+async fn recordings_fixture() {
+    let root = tempfile::tempdir().expect("root");
+    let dir = root.path();
+    let (client, _camera, path) = camera_fixture(dir, "viewers: {guest: [door, yard]}").await;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs() as i64;
+    let start = now - now % 3600 - 7200 + 600;
+    let recordings = dir.join("recordings");
+    fs::create_dir(&recordings).expect("archive");
+    archive(&recordings, false, start, 7_300_000, 20);
+    archive(&recordings, true, start + 80, 0, 10);
+    bootstrap(&path, PASSWORD, true);
+    provision(&path, Some("guest"), VIEWER, true);
+    let server = client.start(&path).await;
+    browse(dir, &client).await;
+    server.stop(Signal::TERM, true).await;
+}
+
 // @REQ-UI-003: Playwright owns stdin. Reuse the same two-frame GOP as the recorder tests.
 #[tokio::test]
 #[ignore = "driven by web/tests/live.spec.ts"]
@@ -106,12 +204,7 @@ async fn browser_fixture() {
         }
     }
     let tasks = [door, yard].map(|camera| tokio::spawn(stream(camera)));
-    let cert = STANDARD.encode(fs::read(dir.join("chain.pem")).expect("certificate"));
-    println!("BROWSER https://{} {cert}", client.addr);
-    tokio::task::spawn_blocking(|| std::io::stdin().read_line(&mut String::new()))
-        .await
-        .expect("stdin task")
-        .expect("stdin");
+    browse(dir, &client).await;
     for task in tasks {
         task.abort();
         assert!(task.await.expect_err("still serving").is_cancelled());

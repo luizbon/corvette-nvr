@@ -303,5 +303,8 @@ mod dashboard;
 #[path = "events.rs"]
 mod events;
 
+#[path = "playback.rs"]
+mod playback;
+
 #[path = "objects.rs"]
 mod objects;

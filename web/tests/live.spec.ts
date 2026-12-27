@@ -1,33 +1,5 @@
-import { expect, test, chromium, request, type Page, type WebSocket } from '@playwright/test';
-import { spawn } from 'node:child_process';
-import { X509Certificate, createHash } from 'node:crypto';
-import { createInterface } from 'node:readline';
-import { once } from 'node:events';
-
-// Test the installed Chrome decoder, pinning only this disposable fixture certificate.
-async function start() {
-  const child = spawn('cargo', ['test', '--release', '-p', 'corvette-nvr', '--test', 'serve',
-    'browser_fixture', '--', '--ignored', '--nocapture'], { stdio: ['pipe', 'pipe', 'inherit'] });
-  const closed = once(child, 'close');
-  for await (const line of createInterface({ input: child.stdout })) {
-    if (!line.startsWith('BROWSER ')) continue;
-    const [, origin, pem] = line.split(' ');
-    const key = new X509Certificate(Buffer.from(pem, 'base64')).publicKey;
-    const pin = createHash('sha256').update(key.export({ type: 'spki', format: 'der' })).digest('base64');
-    return { origin, pin, stop: async () => {
-      child.stdin.end();
-      expect((await closed)[0]).toBe(0);
-    }};
-  }
-  throw Error('NVR fixture exited before startup');
-}
-
-async function signIn(page: Page) {
-  await page.getByLabel('Username').fill('guest');
-  await page.getByLabel('Password').fill('separate viewer password');
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('heading', { name: 'Live view' })).toBeVisible();
-}
+import { expect, test, request, type Page, type WebSocket } from '@playwright/test';
+import { launch, signIn, start } from './fixture';
 
 async function playing(page: Page, count: number) {
   const tiles = page.locator('video');
@@ -35,12 +7,6 @@ async function playing(page: Page, count: number) {
   await expect.poll(() => tiles.evaluateAll(nodes => nodes.every(v =>
     v instanceof HTMLVideoElement && v.videoWidth === 32 && !v.paused && v.getVideoPlaybackQuality().totalVideoFrames >= 2
   )), { timeout: 10000 }).toBe(true);
-}
-
-function launch(pin: string, mobile: boolean) {
-  return chromium.launchPersistentContext('', { channel: 'chrome', args: [`--ignore-certificate-errors-spki-list=${pin}`],
-        isMobile: mobile, hasTouch: mobile,
-        viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 } });
 }
 
 // Delay a parsed snapshot, even if the request is subsequently cancelled.

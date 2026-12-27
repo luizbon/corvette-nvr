@@ -750,6 +750,13 @@ and moves unscheduled hardware and parity work out of M2–M4. This changes plan
 and requirements only, not runtime behaviour. See the [roadmap](roadmap.md) for
 the order of work, decisions and evidence.
 
+**Recording playback** ([#218](https://github.com/luizbon/corvette-nvr/issues/218),
+`REQ-REC-008`). Adds time-addressed segment listing and download plus the
+dashboard's Recordings page. [Server](../bins/corvette-nvr/tests/serve/playback.rs)
+and [browser](../web/tests/recordings.spec.ts) tests cover grants, expiry, gaps,
+clock restarts and resolution changes. Gate results are in the PR. A field test
+on the old host remains open.
+
 For each PR, link the issue and its [acceptance criteria](requirements/README.md), tag tests that actually assert the behaviour, and run focused tests plus `just preflight`. Record reproducible evidence before closing an issue. Keep this plan separate from the machine-parsed requirements and GitHub sync inputs.
 
 ## HA companion delivery track (M8, P2 — not scheduled)

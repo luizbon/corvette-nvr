@@ -166,6 +166,7 @@ pub struct Catalog {
     started: Instant,
     recordings: Option<Arc<StorageDb>>,
     images: Option<crate::snapshots::Images>,
+    pub(crate) clips: Option<crate::playback::Clips>,
     reviews: broadcast::Sender<(CameraId, String)>,
 }
 
@@ -176,6 +177,7 @@ impl Default for Catalog {
             started: Instant::now(),
             recordings: None,
             images: None,
+            clips: None,
             reviews: broadcast::channel(32).0,
         }
     }
@@ -222,6 +224,7 @@ impl Catalog {
     }
 
     pub fn attach_recordings(&mut self, index: Arc<StorageDb>, root: std::path::PathBuf) {
+        self.clips = Some(crate::playback::Clips::new(index.clone(), root.clone()));
         self.images = Some(crate::snapshots::Images::new(index.clone(), root));
         self.recordings = Some(index);
     }
@@ -279,15 +282,18 @@ impl Catalog {
     pub(crate) async fn recordings(
         &self,
         camera: CameraId,
+        range: Option<(u32, u32)>,
     ) -> Result<Value, axum::http::StatusCode> {
         self.authorize(&camera)?;
         let Some(db) = self.recordings.clone() else {
             return Ok(json!([]));
         };
         tokio::task::spawn_blocking(move || {
-            let rows = db
-                .recent_recordings(&camera)
-                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+            let rows = match range {
+                Some((start, end)) => db.recordings_between(&camera, start, end),
+                None => db.recent_recordings(&camera),
+            }
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
             Ok(Value::Array(
                 rows.into_iter()
                     .map(|(start, end)| json!({"camera":camera,"start_time":start,"end_time":end}))
@@ -310,6 +316,7 @@ impl Catalog {
             started: self.started,
             recordings: self.recordings.clone(),
             images: self.images.clone(),
+            clips: self.clips.clone(),
             reviews: self.reviews.clone(),
         }
     }

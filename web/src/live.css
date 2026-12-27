@@ -45,11 +45,11 @@ h1 { font-size: clamp(1.75rem, 3vw, 2.2rem); line-height: 1.2; letter-spacing: -
 }
 .landscape span, .landscape b { position: absolute; z-index: 1; left: 7%; bottom: 6%; font: 12px monospace; letter-spacing: .15em; }
 .landscape b { left: 50%; bottom: 50%; transform: translate(-50%, 50%); font-size: 28px; }
-form { align-self: center; width: min(380px, 100% - 48px); margin: 48px auto; }
-form h1 { margin: 52px 0 8px; }
+.login form { align-self: center; width: min(380px, 100% - 48px); margin: 48px auto; }
+.login h1 { margin: 52px 0 8px; }
 p, small, .user, .pager, footer button { color: var(--soft); }
-label { display: block; margin-top: 22px; font-size: .9rem; font-weight: 550; }
-input { display: block; width: 100%; background: var(--panel); border: 1px solid #424b53; border-radius: 9px; padding: 13px; margin-top: 8px; font-size: 1rem; }
+.login label { display: block; margin-top: 22px; font-size: .9rem; font-weight: 550; }
+.login input { display: block; width: 100%; background: var(--panel); border: 1px solid #424b53; border-radius: 9px; padding: 13px; margin-top: 8px; font-size: 1rem; }
 .primary { background: var(--accent); color: #0c2720; margin: 28px 0 20px; width: 100%; min-height: 52px; font-size: 1rem; }
 .primary:hover:not(:disabled) { background: #a2f9d6; }
 small, .pager { justify-content: center; }
@@ -61,7 +61,7 @@ header .user { margin-left: auto; overflow: hidden; text-overflow: ellipsis; fon
 .toolbar, footer { justify-content: space-between; }
 .toolbar { margin: 32px 0 24px; }
 nav { gap: 3px; padding: 4px; border-radius: 12px; background: var(--panel); color: var(--soft); }
-nav button[aria-pressed=true], .toolbar > button, .pager button { color: #fff; background: #323a41; }
+nav button[aria-pressed=true], nav button[aria-current], .toolbar > button, .pager button, .hours button, .finder button { color: #fff; background: #323a41; }
 nav button[aria-pressed=true] svg { color: var(--accent); }
 .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
 article { background: var(--panel); border-radius: 14px; border: 1px solid var(--edge); min-width: 0; }
@@ -80,10 +80,46 @@ footer [aria-pressed=true]:last-child svg { fill: currentColor; }
 .pager { margin-top: 20px; gap: 20px; }
 .empty { padding: 64px 16px; text-align: center; }
 .empty button { margin: 12px auto; }
+.finder, .hours, .transport { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.finder { align-items: end; }
+.finder label { display: grid; gap: 6px; font-size: .82rem; color: var(--soft); }
+.finder :is(select, input) {
+  min-height: 44px; padding: 0 12px; color: #f3f6f7; font: inherit; font-size: .95rem;
+  background: var(--panel); border: 1px solid #424b53; border-radius: 9px;
+}
+.hours { margin-bottom: 14px; }
+.hours strong { font-variant-numeric: tabular-nums; font-weight: 600; }
+.player { background: var(--panel); border: 1px solid var(--edge); border-radius: 14px; overflow: hidden; }
+.player [role=alert], .live > [role=alert] { display: flex; align-items: center; gap: 12px; }
+.player [role=alert] { padding: 0 18px 16px; }
+.transport { padding: 10px 18px 0 8px; min-height: 58px; }
+.transport time { font-size: 1.35rem; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.transport span { color: var(--soft); font-size: .9rem; }
+/* One hour, like a strip of tape: solid where footage exists, hatched where it does not. */
+.strip { position: relative; padding: 6px 18px 14px; }
+.strip svg {
+  display: block; width: 100%; height: 34px; border-radius: 4px;
+  background: repeating-linear-gradient(135deg, #2a3036 0 3px, #171b1f 3px 8px);
+}
+.strip rect { fill: #4c8f79; }
+.strip input {
+  position: absolute; left: 16px; width: calc(100% - 32px); top: 1px; height: 44px; margin: 0;
+  appearance: none; background: transparent; cursor: pointer;
+}
+.strip input::-webkit-slider-thumb { appearance: none; width: 4px; height: 44px; border-radius: 2px; background: #fff; box-shadow: 0 0 0 2px #101316; }
+.strip input::-moz-range-track { background: transparent; }
+.strip input::-moz-range-thumb { width: 4px; height: 44px; border: 0; border-radius: 2px; background: #fff; box-shadow: 0 0 0 2px #101316; }
+.scale { display: flex; justify-content: space-between; margin-top: 10px; font-size: .78rem; color: var(--soft); font-variant-numeric: tabular-nums; }
 @media (max-width: 720px) {
   .landscape { display: none; }
   .login, .grid { grid-template-columns: minmax(0, 1fr); }
-  header { height: 66px; }
+  header { height: auto; flex-wrap: wrap; padding-block: 10px; }
+  header nav { order: 1; }
+  .finder { width: 100%; }
+  .finder label { flex: 1 1 100%; }
+  .finder button { flex: 1; }
+  .hours { flex-wrap: nowrap; }
+  .hours strong { flex: 1; text-align: center; font-size: .92rem; }
   .toolbar { flex-wrap: wrap; margin: 20px 0; gap: 16px; }
   nav { width: 100%; }
   nav button { flex: 1; padding: 0 4px; gap: 6px; }

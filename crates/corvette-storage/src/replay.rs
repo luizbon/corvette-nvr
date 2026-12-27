@@ -7,15 +7,9 @@ use corvette_media::{
     build_init_segment, build_media_fragment,
     decode::{CpuDecoder, Luma},
 };
-use std::{
-    io::{self, Read},
-    path::Path,
-    sync::Arc,
-};
+use std::{io::Read, path::Path, sync::Arc};
 
-fn invalid() -> io::Error {
-    io::ErrorKind::InvalidData.into()
-}
+use crate::clip::invalid;
 
 pub struct Replay {
     samples: std::vec::IntoIter<EncodedPacket>,
@@ -47,34 +41,10 @@ impl Replay {
 
 #[cfg(unix)]
 fn read_clip(root: &Path, relative: &Path) -> Result<Bytes, StorageError> {
-    use rustix::fs::{Mode, OFlags, open, openat};
-    corvette_security::confine_relative_path(root, relative)?;
-    let path = relative.to_str().ok_or_else(invalid)?;
-    let (id, name) = path.split_once('/').ok_or_else(invalid)?;
-    let camera = CameraId::new(id).map_err(|_| invalid())?;
-    let segment = crate::segment_file::parse_name(&camera, name).ok_or_else(invalid)?;
-    let flags = OFlags::RDONLY
-        .union(OFlags::CLOEXEC)
-        .union(OFlags::NOFOLLOW);
-    let dirflags = flags.union(OFlags::DIRECTORY);
-    let base = open(root, dirflags, Mode::empty()).map_err(io::Error::from)?;
-    let dir = openat(base, id, dirflags, Mode::empty()).map_err(io::Error::from)?;
-    let file = std::fs::File::from(
-        openat(dir, name, flags.union(OFlags::NONBLOCK), Mode::empty()).map_err(io::Error::from)?,
-    );
-    let meta = file.metadata()?;
-    // Recorder payload budget plus bounded box headers and parameter sets.
-    validate_file(meta.is_file(), meta.len(), segment.segment_size_bytes)?;
-    let mut bytes = vec![0; meta.len() as usize];
-    (&file).read_exact(&mut bytes)?;
+    let (mut file, len) = crate::clip::open(root, relative)?;
+    let mut bytes = vec![0; len as usize];
+    file.read_exact(&mut bytes)?;
     Ok(bytes.into())
-}
-
-fn validate_file(regular: bool, len: u64, expected: u64) -> io::Result<()> {
-    if !regular || len != expected || !matches!(len, 1..=9_437_184) {
-        return Err(invalid());
-    }
-    Ok(())
 }
 
 // Only descend the fixed native video path, never scan media data for FourCCs.
@@ -218,25 +188,6 @@ mod tests {
         };
         let fragment = build_media_fragment(1, 1, 90_000, &vec![sample; count]).expect("fragment");
         [init, fragment].concat().into()
-    }
-
-    // @REQ-SEC-009 @REQ-TRK-005
-    #[test]
-    fn only_sized_regular_recordings_are_read() {
-        assert!(validate_file(true, 9_437_184, 9_437_184).is_ok());
-        for (regular, len, expected) in [
-            (false, 1, 1),
-            (true, 1, 2),
-            (true, 0, 0),
-            (true, 9_437_185, 9_437_185),
-        ] {
-            assert_eq!(
-                validate_file(regular, len, expected)
-                    .expect_err("reject")
-                    .kind(),
-                io::ErrorKind::InvalidData
-            );
-        }
     }
 
     // @REQ-SEC-009 @REQ-TRK-005
