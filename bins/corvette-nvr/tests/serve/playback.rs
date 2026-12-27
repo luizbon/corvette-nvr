@@ -50,6 +50,9 @@ async fn playback() {
     rest.get(&long, &guest, 400).await;
     rest.call("DELETE", &clip, &guest, 403).await;
 
+    // A damaged file is a fault, not expired footage.
+    fs::write(&file, &body[1..]).expect("truncate");
+    rest.get(&clip, &guest, 503).await;
     // Retention removes the file before its row.
     fs::remove_file(&file).expect("expire");
     rest.get(&clip, &guest, 404).await;

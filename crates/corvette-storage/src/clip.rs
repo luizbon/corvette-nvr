@@ -9,8 +9,18 @@ pub(crate) fn invalid() -> io::Error {
 
 /// Blocking. Open one native recording without following links, and return its
 /// size. The name must match the file, so a damaged recording is never served.
-#[cfg(unix)]
 pub fn open(root: &Path, relative: &Path) -> Result<(File, u64), StorageError> {
+    #[cfg(unix)]
+    return open_confined(root, relative);
+    #[cfg(not(unix))]
+    {
+        let _ = (root, relative);
+        Err(io::Error::from(io::ErrorKind::Unsupported).into())
+    }
+}
+
+#[cfg(unix)]
+fn open_confined(root: &Path, relative: &Path) -> Result<(File, u64), StorageError> {
     use rustix::fs::{Mode, OFlags, open, openat};
     corvette_security::confine_relative_path(root, relative)?;
     let path = relative.to_str().ok_or_else(invalid)?;
@@ -29,11 +39,6 @@ pub fn open(root: &Path, relative: &Path) -> Result<(File, u64), StorageError> {
     let meta = file.metadata()?;
     validate(meta.is_file(), meta.len(), segment.segment_size_bytes)?;
     Ok((file, meta.len()))
-}
-
-#[cfg(not(unix))]
-pub fn open(_: &Path, _: &Path) -> Result<(File, u64), StorageError> {
-    Err(io::Error::from(io::ErrorKind::Unsupported).into())
 }
 
 // Recorder payload budget plus bounded box headers and parameter sets.
