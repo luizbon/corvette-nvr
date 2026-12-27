@@ -24,7 +24,7 @@ As of `c47c9b7` (v0.2.0-alpha.21 plus later fixes on main):
 | Recording, live view, RTSP restream, accounts, privacy holds | Stable; the pilot runs v0.1.4 beside Frigate |
 | Motion, zones, tracking, object history, snapshots | Preview; field-tested on public fixtures only |
 | Retention by activity | Works when record and detect share a stream; separate streams wait on [#209](https://github.com/luizbon/corvette-nvr/pull/209) |
-| Watching recordings | On main after `REQ-REC-008` merges: pick a camera and time, play and seek; not yet released or field-tested |
+| Watching recordings | On main ([#219](https://github.com/luizbon/corvette-nvr/pull/219)): pick a camera and time, play and seek; field test pending |
 | Alerts and review | Missing: nothing in `serve` sets `has_alert`, so `alerts_days` has no effect |
 | Detection speed | Too slow on the old host: 8–9 s per inference at half a CPU ([#170](https://github.com/luizbon/corvette-nvr/issues/170)) |
 

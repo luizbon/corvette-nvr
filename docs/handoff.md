@@ -40,9 +40,10 @@ gh run list --branch main --limit 3
 ### Current direction
 
 Follow the [roadmap](roadmap.md). The goal is to replace Frigate on the owner's
-cameras, not full parity. After #209 (#191), the next work is recording playback
-(`REQ-REC-008`), then camera motion events (`REQ-ING-007`) and the detection
-engine comparison (`REQ-DET-007`). The old host does not need to run detection.
+cameras, not full parity. Recording playback (`REQ-REC-008`, #218) is on main and
+goes out in v0.2.0-alpha.22; its field test on the old host is the next evidence
+needed. Then come camera motion events (`REQ-ING-007`, #216) and the detection
+engine comparison (`REQ-DET-007`, #217). #209 (#191) proceeds separately. The old host does not need to run detection.
 M5–M8 are not scheduled.
 
 ### Daily contributor check
