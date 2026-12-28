@@ -17,7 +17,7 @@ and the [matrix](requirements/traceability-matrix.md) defines each requirement.
 
 ## What works today
 
-As of v0.2.0-alpha.23:
+As of v0.2.0-alpha.24:
 
 | Area | State |
 | --- | --- |

@@ -760,7 +760,7 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   completes [#226](https://github.com/luizbon/corvette-nvr/issues/226) (`REQ-DET-003`).
   They could crash the NVR on Intel hosts with AMX. Released in v0.2.0-alpha.23.
 
-- **Record without gaps between sparse keyframes** references
+- [PR #229: Record without gaps between sparse keyframes](https://github.com/luizbon/corvette-nvr/pull/229) references
   [#224](https://github.com/luizbon/corvette-nvr/issues/224) (`REQ-REC-001`, `REQ-REC-002`,
   `REQ-REC-008`). At a time, size or sample limit the recorder continues in a
   `cv1c_` file instead of discarding frames until the next keyframe. Playback loads
