@@ -558,7 +558,10 @@ The Unix loader requires a regular file directly under the model directory
 (≤16 MiB), one signed quantized NHWC input `[1,H,W,3]` (each axis ≤1024),
 and one signed quantized `[1,4+C,N]` head or single `[1,1,1,4+C]` row.
 Supply quantized RGB samples in model order. The CPU plan uses `tract-tflite`;
-no external inference service or C++ runtime is required. This is not a sandbox:
+no external inference service or C++ runtime is required. Loading a model turns
+off tract's Intel AMX kernels, which can crash the process
+([#226](https://github.com/luizbon/corvette-nvr/issues/226)), and replaces any
+`TRACT_CPU_ISA` setting. This is not a sandbox:
 review intermediate tensor sizes and operators before approving a new digest.
 
 **Optional ONNX CPU backend (Unix library only).** Enable the `onnx` feature
