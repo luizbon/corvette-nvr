@@ -11,6 +11,21 @@ use crate::{NewRecordingSegment, StorageDb, StorageError};
 
 const PREFIX: &str = ".corvette-";
 const TOKEN_LEN: usize = 16;
+const WHOLE: &str = "cv1_";
+const CONTINUED: &str = "cv1c_";
+
+/// How far back a continued recording may depend on earlier ones. A camera that
+/// never repeats its keyframe must not keep its whole archive from expiring.
+pub(crate) const LONGEST_CHAIN_S: i64 = 3600;
+
+/// Whether this recording starts without a keyframe, and so needs the
+/// recordings before it to be decoded.
+pub(crate) fn continues(relative_path: &str) -> bool {
+    relative_path
+        .rsplit('/')
+        .next()
+        .is_some_and(|name| name.starts_with(CONTINUED))
+}
 
 pub(crate) fn camera_dir(root: &Path, camera: &CameraId) -> Result<PathBuf, StorageError> {
     let dir = confine_relative_path(root, Path::new(camera.as_str()))?;
@@ -24,13 +39,14 @@ pub(crate) fn camera_dir(root: &Path, camera: &CameraId) -> Result<PathBuf, Stor
 
 fn metadata(
     camera: &CameraId,
-    start: i64,
-    end: i64,
+    (start, end): (i64, i64),
+    continued: bool,
     size: u64,
     token: &str,
 ) -> NewRecordingSegment {
     // Versioned names make the file-to-WAL crash window recoverable without a sidecar.
-    let name = format!("cv1_{start}_{end}_{size}_{token}.mp4");
+    let kind = if continued { CONTINUED } else { WHOLE };
+    let name = format!("{kind}{start}_{end}_{size}_{token}.mp4");
     NewRecordingSegment {
         camera_id: camera.clone(),
         relative_path: format!("{}/{name}", camera.as_str()),
@@ -48,8 +64,8 @@ fn metadata(
 pub(crate) fn publish(
     root: &Path,
     camera: &CameraId,
-    start: i64,
-    end: i64,
+    span: (i64, i64),
+    continued: bool,
     write: impl FnOnce(&mut tempfile::NamedTempFile) -> io::Result<()>,
 ) -> Result<NewRecordingSegment, StorageError> {
     let dir = camera_dir(root, camera)?;
@@ -62,7 +78,13 @@ pub(crate) fn publish(
     temp.as_file().sync_all()?;
     let token = partial_token(temp.path().file_name().unwrap_or_default())
         .ok_or_else(|| io::Error::other("invalid temporary name"))?;
-    let seg = metadata(camera, start, end, temp.as_file().metadata()?.len(), token);
+    let seg = metadata(
+        camera,
+        span,
+        continued,
+        temp.as_file().metadata()?.len(),
+        token,
+    );
     let path = confine_relative_path(root, Path::new(&seg.relative_path))?;
     temp.persist_noclobber(path).map_err(|e| e.error)?;
     Ok(seg)
@@ -78,7 +100,9 @@ fn partial_token(name: &std::ffi::OsStr) -> Option<&str> {
 }
 
 fn parse_name(camera: &CameraId, name: &str) -> Option<NewRecordingSegment> {
-    let stem = name.strip_prefix("cv1_")?.strip_suffix(".mp4")?;
+    let continued = continues(name);
+    let kind = if continued { CONTINUED } else { WHOLE };
+    let stem = name.strip_prefix(kind)?.strip_suffix(".mp4")?;
     let mut fields = stem.splitn(4, '_');
     let start = fields.next()?.parse().ok()?;
     let end = fields.next()?.parse().ok()?;
@@ -87,7 +111,7 @@ fn parse_name(camera: &CameraId, name: &str) -> Option<NewRecordingSegment> {
     if start < 0 || end <= start || size == 0 || !valid_token(token) {
         return None;
     }
-    let seg = metadata(camera, start, end, size, token);
+    let seg = metadata(camera, (start, end), continued, size, token);
     Path::new(&seg.relative_path).ends_with(name).then_some(seg)
 }
 
@@ -196,7 +220,7 @@ mod tests {
         let cam = CameraId::new("atomic").expect("camera");
         let dir = root.path().join(cam.as_str());
         fs::create_dir(&dir).expect("camera dir");
-        let result = publish(root.path(), &cam, 1, 2, |temp| {
+        let result = publish(root.path(), &cam, (1, 2), false, |temp| {
             temp.write_all(b"init")?;
             assert_eq!(temp.path().parent(), Some(dir.canonicalize()?.as_path()));
             assert_eq!(
@@ -209,11 +233,11 @@ mod tests {
             matches!(result, Err(StorageError::Io(e)) if e.kind() == io::ErrorKind::StorageFull)
         );
         assert_eq!(fs::read_dir(&dir).expect("empty").count(), 0);
-        let result = publish(root.path(), &cam, 1, 2, |temp| {
+        let result = publish(root.path(), &cam, (1, 2), false, |temp| {
             let token = partial_token(temp.path().file_name().expect("name")).expect("token");
             let path = root
                 .path()
-                .join(metadata(&cam, 1, 2, 3, token).relative_path);
+                .join(metadata(&cam, (1, 2), false, 3, token).relative_path);
             fs::write(path, b"old")?;
             temp.write_all(b"new")
         });
@@ -234,7 +258,12 @@ mod tests {
         let cam = CameraId::new("door").expect("camera");
         let token = "0123456789ABCDEF";
         let parsed = parse_name(&cam, &format!("cv1_0_2_234_{token}.mp4")).expect("epoch start");
-        assert_eq!(parsed, metadata(&cam, 0, 2, 234, token));
+        assert_eq!(parsed, metadata(&cam, (0, 2), false, 234, token));
+        assert!(!continues(&parsed.relative_path));
+        let next = parse_name(&cam, &format!("cv1c_2_4_234_{token}.mp4")).expect("continued");
+        assert_eq!(next, metadata(&cam, (2, 4), true, 234, token));
+        assert!(continues(&next.relative_path));
+        assert!(!continues("cv1c_/other.mp4"));
         for fields in ["-1_1_2", "2_2_2", "3_2_2", "1_2_0", "01_2_2"] {
             assert!(parse_name(&cam, &format!("cv1_{fields}_{token}.mp4")).is_none());
         }

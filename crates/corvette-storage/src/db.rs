@@ -182,7 +182,7 @@ impl StorageDb {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Lists all segments for `camera_id` ordered by `start_time_s ASC`.
+    /// Lists all segments for `camera_id` in decode order.
     pub fn list_segments_for_camera(
         &self,
         camera_id: &CameraId,
@@ -197,7 +197,7 @@ impl StorageDb {
                     segment_size_bytes, protected
              FROM recording_segments
              WHERE camera_id = ?1
-             ORDER BY start_time_s ASC",
+             ORDER BY start_time_s, end_time_s, id",
         )?;
         let rows = stmt.query_map([camera_id.as_str()], |row| {
             let cam_raw: String = row.get(1)?;

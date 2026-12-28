@@ -65,6 +65,8 @@ shared `index.sqlite` there. Unprotected footage expires by policy; on Unix,
 free space below 256 MiB also triggers emergency cleanup towards 512 MiB free.
 Stop with Ctrl-C or SIGTERM on Unix. A timed-out or failed flush exits nonzero.
 
+Segments normally start at a keyframe. If none arrives before twice the target length, or before 8 MiB, recording continues in a file named `cv1c_…`. That file cannot be decoded without the files before it, back to the last `cv1_…` file. Anyone who opens files directly from the recordings folder needs these predecessors. Retention keeps them for as long as they are needed, up to one hour back. Versions up to `v0.1.5` do not recognise `cv1c_…` names when they rebuild the index, and their cleanup does not keep the files a `cv1c_…` file needs. This matters when rolling back to those versions.
+
 ## Optional loopback HTTPS
 
 To enable the transport, add this top-level section to `config.yml`:

@@ -15,6 +15,15 @@ use corvette_media::{
 
 use crate::{NewRecordingSegment, StorageError, segment_file};
 
+// The stream watchdog ends a session after ten silent seconds.
+const LONGEST_FRAME_US: i64 = 10_000_000;
+
+/// Whether the last recorded frame lasts until this packet. A dependent frame
+/// always continues the same pictures; a keyframe may also follow a gap.
+fn continuous(last_us: i64, packet: &EncodedPacket) -> bool {
+    !packet.is_keyframe || packet.pts_us - last_us <= LONGEST_FRAME_US
+}
+
 /// Configuration for [`SegmentRecorder`].
 #[derive(Debug, Clone)]
 pub struct RecorderConfig {
@@ -53,6 +62,8 @@ impl Default for SegmentLimits {
 }
 
 /// Keyframe-aligned fMP4 recorder. On I/O failure retry the same operation.
+/// At a hard limit the next file continues without a keyframe. Its name says
+/// so, because it can only be decoded after the files before it.
 pub struct SegmentRecorder {
     cfg: RecorderConfig,
     limits: SegmentLimits,
@@ -63,6 +74,7 @@ pub struct SegmentRecorder {
     buffered_bytes: usize,
     start_us: i64,
     last_us: i64,
+    continues: bool,
     // Keep the published identity if syncing the directory fails.
     published: Option<NewRecordingSegment>,
 }
@@ -95,6 +107,7 @@ impl SegmentRecorder {
             buffered_bytes: 0,
             start_us: 0,
             last_us: 0,
+            continues: false,
             published: None,
         })
     }
@@ -145,7 +158,7 @@ impl SegmentRecorder {
         Ok(())
     }
 
-    /// At a hard limit, finish the decodable prefix and wait for a new keyframe.
+    /// Recording starts at a keyframe. After that, no frame is discarded.
     pub fn push_packet(
         &mut self,
         packet: &Arc<EncodedPacket>,
@@ -160,14 +173,16 @@ impl SegmentRecorder {
             }
             None => None,
         };
-        if !self.samples.is_empty() {
+        let recording = !self.samples.is_empty();
+        if recording {
             rotated = self.advance(packet)?;
         }
         if self.samples.is_empty() {
-            if !packet.is_keyframe {
+            if !packet.is_keyframe && !recording {
                 return Ok(rotated);
             }
             self.start_us = packet.pts_us;
+            self.continues = !packet.is_keyframe;
         }
         let duration = self.samples.last().map_or_else(
             || sample_duration(0, 33_333, self.cfg.timescale),
@@ -192,17 +207,20 @@ impl SegmentRecorder {
                 "backwards presentation time".into(),
             ));
         }
-        let elapsed = packet.pts_us - self.start_us;
-        if elapsed >= self.cfg.segment_duration_us.saturating_mul(2) || self.published.is_some() {
+        if self.published.is_some() {
             return self.flush();
         }
-        // The next frame also determines the last duration at a normal rotation.
+        // The next frame also determines the last duration at a rotation.
         let duration = sample_duration(self.last_us, packet.pts_us, self.cfg.timescale);
-        if let Some(previous) = self.samples.last_mut() {
+        if continuous(self.last_us, packet)
+            && let Some(previous) = self.samples.last_mut()
+        {
             previous.duration = duration;
         }
+        let elapsed = packet.pts_us - self.start_us;
         let at_target = packet.is_keyframe && elapsed >= self.cfg.segment_duration_us;
         if at_target
+            || elapsed >= self.cfg.segment_duration_us.saturating_mul(2)
             || self.samples.len() == self.limits.max_samples
             || self.buffered_bytes.saturating_add(packet.payload.len()) > self.limits.max_bytes
         {
@@ -234,8 +252,8 @@ impl SegmentRecorder {
             self.published = Some(segment_file::publish(
                 &self.cfg.recordings_root,
                 &self.cfg.camera_id,
-                start,
-                end,
+                (start, end),
+                self.continues,
                 |file| {
                     file.write_all(&self.init_segment)?;
                     file.write_all(&frag)

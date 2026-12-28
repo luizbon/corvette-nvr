@@ -320,6 +320,8 @@ PR 12 isolates the #19 reload and weight-lifecycle requirement from general conf
   restart counting remains unchanged. See the PR for exact-head gates and merge
   status; stable field validation and release remain separate.
 
+- [PR #231: Backport sparse-keyframe recording to stable](https://github.com/luizbon/corvette-nvr/pull/231) tracks [#224](https://github.com/luizbon/corvette-nvr/issues/224) and [#229](https://github.com/luizbon/corvette-nvr/pull/229). At a time, size or sample limit the recorder continues in a `cv1c_` file instead of discarding frames until the next keyframe. Retention keeps the predecessor files needed for decoding. See the PR for exact-head gates, CI and merge status; stable release and field validation remain separate.
+
 ## After M1
 
 - **M2:** Build CPU decode and deterministic replay first. Add Eco scheduling, luma motion, masks and zones, then crop batching, detector backends, tracking, lifecycle events and snapshots. Feed events into pre-capture and retention. Replay the same clip on legacy and accelerated paths; compare events and confirm recording continuity. Add performance and untrusted-input tests throughout.
