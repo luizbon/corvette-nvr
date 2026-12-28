@@ -438,7 +438,7 @@ mod tests {
 
     // @REQ-REC-002
     #[test]
-    fn rotation_end_rejects_early_and_gap_keyframes() {
+    fn rotation_end_rejects_gaps_and_other_streams() {
         let dir = tempfile::tempdir().expect("root");
         let record = Arc::new(VideoStream {
             parameters: None,
@@ -466,22 +466,31 @@ mod tests {
             absolute: None,
         };
         assert_eq!(
-            recorder.rotation_end(&packet(&record, 500_000), &span),
-            None
+            recorder.rotation_end(&packet(&record, 10_000_000), &span),
+            Some(11_000_000)
         );
         assert_eq!(
             recorder.rotation_end(&packet(&record, 1_000_000), &span),
             Some(2_000_000)
         );
         assert_eq!(
-            recorder.rotation_end(&packet(&record, 2_000_000), &span),
+            recorder.rotation_end(&packet(&record, 10_000_001), &span),
             None
         );
-        let mut non_keyframe = packet(&record, 1_000_000);
+        let other = Arc::new((*record).clone());
+        assert_eq!(
+            recorder.rotation_end(&packet(&other, 1_000_000), &span),
+            None
+        );
+        // A dependent frame continues the same footage, however late it is.
+        let mut non_keyframe = packet(&record, 10_000_001);
         Arc::get_mut(&mut non_keyframe)
             .expect("unique packet")
             .is_keyframe = false;
-        assert_eq!(recorder.rotation_end(&non_keyframe, &span), None);
+        assert_eq!(
+            recorder.rotation_end(&non_keyframe, &span),
+            Some(11_000_001)
+        );
         let offset_span = SampleSpan {
             video: Arc::downgrade(&record),
             pts: 1_000_000..=1_000_000,

@@ -23,7 +23,7 @@ async fn playback() {
     let clip = format!("door/recordings/{start}-{end}.mp4");
     assert_eq!(
         rest.get(&list, &guest, 200).await,
-        json!([{"camera":"door","start_time":start,"end_time":end}])
+        json!([{"camera":"door","start_time":start,"end_time":end,"continues":false}])
     );
     let later = format!("door/recordings?start={end}&end={}", end + 60);
     assert_eq!(rest.get(&later, &guest, 200).await, json!([]));

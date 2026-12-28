@@ -372,7 +372,7 @@ fn incompatible_timing_or_camera_cannot_contaminate_a_segment() {
 
 // @REQ-REC-001
 #[test]
-fn byte_sample_and_time_caps_seal_the_prefix_then_wait_for_a_keyframe() {
+fn byte_sample_and_time_caps_continue_in_a_file_marked_as_dependent() {
     use corvette_storage::SegmentLimits;
     let root = tempfile::tempdir().expect("directory");
     let cam = CameraId::new("limits").expect("camera");
@@ -407,6 +407,11 @@ fn byte_sample_and_time_caps_seal_the_prefix_then_wait_for_a_keyframe() {
             .pop()
             .expect("mdat");
         assert_eq!(mdat, (*b"mdat", 8 + bytes * 2));
+        // The frame that hit the limit opens the next file.
+        let next = recorder.flush().expect("flush").expect("continued");
+        assert!(next.relative_path.starts_with("limits/cv1c_"));
+        assert_eq!(next.start_time_s, third);
+        // A finished recording starts again at a keyframe only.
         assert!(
             recorder
                 .push_packet(&video_pkt(&cam, 21, false))
@@ -417,14 +422,9 @@ fn byte_sample_and_time_caps_seal_the_prefix_then_wait_for_a_keyframe() {
         recorder
             .push_packet(&video_pkt(&cam, 22, true))
             .expect("resume");
-        assert_eq!(
-            recorder
-                .flush()
-                .expect("flush")
-                .expect("new segment")
-                .start_time_s,
-            22
-        );
+        let fresh = recorder.flush().expect("flush").expect("new segment");
+        assert!(fresh.relative_path.starts_with("limits/cv1_"));
+        assert_eq!(fresh.start_time_s, 22);
     }
     let mut invalid = cfg.clone();
     invalid.segment_duration_us = 0;
@@ -720,4 +720,193 @@ fn late_analysis_is_monotone_camera_scoped_and_never_recreates_expired_rows() {
     db.delete_segments_by_ids(&[saved.id]).expect("remove");
     db.enrich_recording(&row).expect("reaped");
     assert!(db.list_segments_for_camera(&cam).expect("gone").is_empty());
+}
+
+// Payloads carry their own index, so a lost or repeated frame is visible.
+fn indexed_pkt(
+    cam: &CameraId,
+    index: u32,
+    key: bool,
+    size: usize,
+) -> Arc<corvette_media::EncodedPacket> {
+    let mut packet = video_pkt(cam, i64::from(index), key);
+    let mut payload = vec![0; size];
+    payload[..4].copy_from_slice(&index.to_be_bytes());
+    Arc::make_mut(&mut packet).payload = payload.into();
+    packet
+}
+
+fn recorded_indices(root: &Path, segments: &[NewRecordingSegment], size: usize) -> Vec<u32> {
+    let mut indices = Vec::new();
+    for segment in segments {
+        let data = fs::read(root.join(&segment.relative_path)).expect("recording");
+        let (_, len) = parse_top_level_boxes(&data)
+            .expect("boxes")
+            .pop()
+            .expect("mdat");
+        for sample in data[data.len() - len + 8..].chunks(size) {
+            indices.push(u32::from_be_bytes(sample[..4].try_into().expect("index")));
+        }
+    }
+    indices
+}
+
+// @REQ-REC-001
+#[test]
+fn sparse_keyframes_and_large_frames_never_lose_footage() {
+    use corvette_storage::SegmentLimits;
+    let cam = CameraId::new("sparse").expect("camera");
+    let limits = SegmentLimits::default();
+    let small = SegmentLimits {
+        max_bytes: 64,
+        ..limits
+    };
+    for (interval, limits) in [(25, limits), (55, limits), (120, limits), (10, small)] {
+        let root = tempfile::tempdir().expect("directory");
+        let cfg = test_recorder_config(root.path(), &cam);
+        let mut recorder = SegmentRecorder::with_limits(cfg, limits).expect("recorder");
+        let mut segments = Vec::new();
+        for index in 0..600 {
+            let packet = indexed_pkt(&cam, index, index % interval == 0, 16);
+            segments.extend(recorder.push_packet(&packet).expect("push"));
+        }
+        segments.extend(recorder.flush().expect("flush"));
+        assert_eq!(
+            recorded_indices(root.path(), &segments, 16),
+            (0..600).collect::<Vec<_>>(),
+            "keyframe every {interval} s"
+        );
+        for pair in segments.windows(2) {
+            assert_eq!(pair[0].end_time_s, pair[1].start_time_s);
+        }
+    }
+}
+
+// @REQ-REC-001
+#[test]
+fn silence_before_a_keyframe_is_not_recorded_as_footage() {
+    let root = tempfile::tempdir().expect("directory");
+    let cam = CameraId::new("quiet").expect("camera");
+    for (resumed, end) in [(12, 12), (13, 3)] {
+        let mut recorder =
+            SegmentRecorder::new(test_recorder_config(root.path(), &cam)).expect("recorder");
+        for (time, key) in [(0, true), (1, false), (2, false)] {
+            recorder
+                .push_packet(&video_pkt(&cam, time, key))
+                .expect("push");
+        }
+        let first = recorder
+            .push_packet(&video_pkt(&cam, resumed, true))
+            .expect("push")
+            .expect("rotated");
+        // Ten seconds between frames is the most a live stream can have.
+        assert_eq!((first.start_time_s, first.end_time_s), (0, end));
+    }
+}
+
+// @REQ-REC-002 @REQ-REC-001
+#[test]
+fn retention_keeps_the_segments_a_kept_segment_needs_for_decoding() {
+    let day = 86_400;
+    let now = 100 * day;
+    let cam = CameraId::new("chain").expect("camera");
+    // Age in days, continues the previous segment, has motion, is protected.
+    let layout = [
+        (4, false, false, false),
+        (4, false, false, false),
+        (4, true, false, false),
+        (4, true, true, false),
+        (4, true, false, false),
+        (4, false, false, false),
+        (4, true, false, true),
+    ];
+    let setup = || {
+        let root = tempfile::tempdir().expect("directory");
+        fs::create_dir(root.path().join("chain")).expect("camera");
+        let rows: Vec<_> = (0..)
+            .zip(layout)
+            .map(|(i, (age, continued, motion, protected))| {
+                let start = now - age * day - 1000 + i * 10;
+                let kind = if continued { "cv1c" } else { "cv1" };
+                let path = format!("chain/{kind}_{start}_{}_9_{i:016}.mp4", start + 10);
+                fs::write(root.path().join(&path), vec![0; 1000]).expect("file");
+                NewRecordingSegment {
+                    camera_id: cam.clone(),
+                    relative_path: path,
+                    start_time_s: start,
+                    end_time_s: start + 10,
+                    motion_count: u32::from(motion),
+                    object_count: 0,
+                    has_alert: false,
+                    has_detection: false,
+                    segment_size_bytes: 1000,
+                    protected,
+                }
+            })
+            .collect();
+        let db = StorageDb::open_in_memory().expect("db");
+        db.insert_segments_batch(&rows).expect("rows");
+        (root, db, rows)
+    };
+    let left = |root: &Path, rows: &[NewRecordingSegment]| -> Vec<usize> {
+        (0..rows.len())
+            .filter(|&i| root.join(&rows[i].relative_path).exists())
+            .collect()
+    };
+    let cfg = retention_config();
+    let (root, db, rows) = setup();
+    reap_segments(&db, root.path(), &cam, &cfg, now, 10_000).expect("expiry");
+    assert_eq!(left(root.path(), &rows), [1, 2, 3, 5, 6]);
+
+    // One more segment would be enough, but the rest of its GOP goes with it.
+    let (root, db, rows) = setup();
+    let report = reap_segments(&db, root.path(), &cam, &cfg, now, 2_900).expect("low disk");
+    assert_eq!((report.expired_deleted, report.emergency_deleted), (2, 3));
+    assert_eq!(left(root.path(), &rows), [5, 6]);
+}
+
+// @REQ-REC-002 @REQ-REC-001
+#[test]
+fn a_camera_that_never_repeats_its_keyframe_still_expires() {
+    let now = 100 * 86_400;
+    let cam = CameraId::new("endless").expect("camera");
+    let cfg = retention_config();
+    let kept = |first: &str, newest_age: i64, free: u64| {
+        let root = tempfile::tempdir().expect("directory");
+        fs::create_dir(root.path().join("endless")).expect("camera");
+        // Eleven half-hourly pieces of a single GOP.
+        let rows: Vec<_> = (0..11)
+            .map(|i| {
+                let start = now - newest_age - (10 - i) * 1800;
+                let kind = if i == 0 { first } else { "cv1c" };
+                let path = format!("endless/{kind}_{start}_{}_9_{i:016}.mp4", start + 20);
+                fs::write(root.path().join(&path), vec![0; 1000]).expect("file");
+                NewRecordingSegment {
+                    camera_id: cam.clone(),
+                    relative_path: path,
+                    start_time_s: start,
+                    end_time_s: start + 20,
+                    motion_count: 0,
+                    object_count: 0,
+                    has_alert: false,
+                    has_detection: false,
+                    segment_size_bytes: 1000,
+                    protected: false,
+                }
+            })
+            .collect();
+        let db = StorageDb::open_in_memory().expect("db");
+        db.insert_segments_batch(&rows).expect("rows");
+        reap_segments(&db, root.path(), &cam, &cfg, now, free).expect("reap");
+        (0..rows.len())
+            .filter(|&i| root.path().join(&rows[i].relative_path).exists())
+            .collect::<Vec<_>>()
+    };
+    // The keyframe itself may already have expired.
+    for first in ["cv1", "cv1c"] {
+        // Only the newest is current. It keeps the hour before it.
+        assert_eq!(kept(first, 3 * 86_400, 10_000), [8, 9, 10]);
+        // Two deletions suffice. The rest of the first hour goes, not the archive.
+        assert_eq!(kept(first, 0, 4_000), (3..11).collect::<Vec<_>>());
+    }
 }

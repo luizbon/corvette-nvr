@@ -289,16 +289,25 @@ impl Catalog {
             return Ok(json!([]));
         };
         tokio::task::spawn_blocking(move || {
+            let row = |start, end| json!({"camera":camera,"start_time":start,"end_time":end});
             let rows = match range {
-                Some((start, end)) => db.recordings_between(&camera, start, end),
-                None => db.recent_recordings(&camera),
-            }
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-            Ok(Value::Array(
-                rows.into_iter()
-                    .map(|(start, end)| json!({"camera":camera,"start_time":start,"end_time":end}))
-                    .collect(),
-            ))
+                Some((start, end)) => db.recordings_between(&camera, start, end).map(|rows| {
+                    rows.into_iter()
+                        .map(|listed| {
+                            let mut value = row(listed.start, listed.end);
+                            value["continues"] = json!(listed.continues);
+                            value
+                        })
+                        .collect()
+                }),
+                None => db.recent_recordings(&camera).map(|rows| {
+                    rows.into_iter()
+                        .map(|(start, end)| row(start, end))
+                        .collect()
+                }),
+            };
+            rows.map(Value::Array)
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
         })
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?

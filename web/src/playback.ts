@@ -1,7 +1,10 @@
 import { contentType } from './player';
 
-/** Listed bounds in Unix seconds, rounded outwards by the recorder. */
-export type Span = [start: number, end: number];
+/**
+ * Listed bounds in Unix seconds, rounded outwards by the recorder. A segment
+ * that continues has no keyframe at its start and needs the ones before it.
+ */
+export type Span = [start: number, end: number, continues?: boolean];
 
 export interface Events {
   time: (seconds: number) => void;
@@ -30,6 +33,12 @@ export function locate(spans: Span[], time: number) {
   return after < 0 ? undefined : after;
 }
 
+/** The segment to load first so that this one can be decoded. */
+export function headOf(spans: Span[], index: number) {
+  while (index > 0 && spans[index][2]) index--;
+  return index;
+}
+
 function child(data: DataView, path: string[], from = 0, to = data.byteLength): number {
   for (let at = from; at + 8 <= to;) {
     const size = data.getUint32(at);
@@ -39,6 +48,11 @@ function child(data: DataView, path: string[], from = 0, to = data.byteLength): 
     at += size;
   }
   throw Error('Invalid recording');
+}
+
+/** Without the header, which would make the browser wait for a keyframe. */
+export function mediaOnly(clip: ArrayBuffer) {
+  return clip.slice(child(new DataView(clip), ['moof']) - 8);
 }
 
 /** First sample on the camera's own stream clock, in seconds. */
@@ -98,6 +112,8 @@ export function play(video: HTMLVideoElement, camera: string, spans: Span[], sta
   let delay: number | undefined;
   let next = 0;
   let loadedTo = 0;
+  // Media times of loaded segments that start with a keyframe.
+  let keyframes: number[] = [];
   let last = -1;
 
   // Every buffer operation runs on this chain, one at a time.
@@ -119,38 +135,52 @@ export function play(video: HTMLVideoElement, camera: string, spans: Span[], sta
       if (!target.updating) resolve();
     });
   }
+  // Removal runs on to the next keyframe, so stop exactly at one.
+  async function evict() {
+    const start = keyframes.filter(time => time <= video.currentTime - BEHIND).pop();
+    if (start === undefined || start === keyframes[0]) return;
+    keyframes = keyframes.filter(time => time >= start);
+    await apply(target => target.remove(0, start));
+  }
   async function append(clip: ArrayBuffer, listed: number, previous?: number) {
     const type = contentType(clip);
     if (buffer) buffer.changeType(type);
     else buffer = source!.addSourceBuffer(type);
     const offset = shift(previous, streamTime(clip), listed);
     buffer.timestampOffset = offset;
-    if (video.currentTime - BEHIND * 2 > 0 && buffer.buffered.length &&
-        video.currentTime - buffer.buffered.start(0) > BEHIND * 2)
-      await apply(target => target.remove(0, video.currentTime - BEHIND));
+    keyframes.push(streamTime(clip) + offset);
+    if (buffer.buffered.length && video.currentTime - buffer.buffered.start(0) > BEHIND * 2) await evict();
     await apply(target => target.appendBuffer(clip));
     return offset;
   }
-  async function fill(time: number, signal: AbortSignal) {
+  async function fill(time: number, index: number, signal: AbortSignal) {
     if (signal.aborted) return;
-    source!.duration = LEAD * 2 + 3600 + spans[0][1] - spans[0][0];
+    source!.duration = spans[spans.length - 1][1] - base + LEAD;
     if (buffer?.buffered.length) await apply(target => target.remove(0, Infinity));
-    const position = Math.max(time, spans[next][0]);
+    keyframes = [];
+    const position = Math.max(time, spans[index][0]);
     video.currentTime = position - base;
-    loadedTo = position;
+    next = headOf(spans, index);
+    loadedTo = spans[next][0];
     let offset: number | undefined;
+    // After a missing segment, nothing can be decoded until the next keyframe.
+    let decodable = false;
     void video.play().catch(() => {});
     while (!signal.aborted) {
       if (next >= spans.length || loadedTo - (video.currentTime + base) > AHEAD) {
         await pause(250);
         continue;
       }
-      const [from, to] = spans[next];
+      const [from, to, continues] = spans[next];
+      if (continues && !decodable) { next++; continue; }
       const clip = await download(`/api/${encodeURIComponent(camera)}/recordings/${from}-${to}.mp4`, signal);
       if (signal.aborted) return;
       if (clip === 'expired') { stop(); return events.expired(); }
-      if (clip) offset = await append(clip, from - base, offset);
-      loadedTo = to;
+      decodable = !!clip;
+      if (clip && continues) await apply(target => target.appendBuffer(mediaOnly(clip)));
+      else if (clip) offset = await append(clip, from - base, offset);
+      // Skipped footage is not loaded: waiting for it to play would never end.
+      if (clip) loadedTo = to;
       next++;
     }
   }
@@ -164,10 +194,7 @@ export function play(video: HTMLVideoElement, camera: string, spans: Span[], sta
     // Dragging the slider must not request a clip for every step.
     delay = window.setTimeout(() => {
       const { signal } = request = new AbortController();
-      work = work.then(() => {
-        next = index;
-        return fill(time, signal);
-      }).catch(error => { if (!signal.aborted) fail(error); });
+      work = work.then(() => fill(time, index, signal)).catch(error => { if (!signal.aborted) fail(error); });
     }, 150);
   }
 

@@ -756,6 +756,17 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
   sequence at the initial delay. Total restart counting is unchanged. Paused-time
   and boundary tests cover the reset; live continuity evidence remains open.
 
+- [PR #228: Exclude tract's AMX kernels](https://github.com/luizbon/corvette-nvr/pull/228)
+  completes [#226](https://github.com/luizbon/corvette-nvr/issues/226) (`REQ-DET-003`).
+  They could crash the NVR on Intel hosts with AMX. Released in v0.2.0-alpha.23.
+
+- **Record without gaps between sparse keyframes** references
+  [#224](https://github.com/luizbon/corvette-nvr/issues/224) (`REQ-REC-001`, `REQ-REC-002`,
+  `REQ-REC-008`). At a time, size or sample limit the recorder continues in a
+  `cv1c_` file instead of discarding frames until the next keyframe. Playback loads
+  from the last keyframe and retention keeps what a kept segment needs. See the PR
+  for gates and merge status. Field confirmation and a stable backport remain open.
+
 ## Next work
 
 **Roadmap re-evaluation, 2026-12-27.** Adds `REQ-REC-008` (recording playback),

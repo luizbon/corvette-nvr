@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Icon } from './icons';
 import { hourOf, play, type Span } from './playback';
 
-type Row = { start_time: number; end_time: number };
+type Row = { start_time: number; end_time: number; continues?: boolean };
 class Expired extends Error {}
 
 async function read<T>(path: string, signal: AbortSignal): Promise<T> {
@@ -90,7 +90,7 @@ async function find({ camera, time }: Wanted, signal: AbortSignal): Promise<Foun
   }
   const hour = hourOf(time);
   const rows = await read<Row[]>(`${path}?start=${hour}&end=${hour + 3600}`, signal);
-  return { hour, start: time, spans: rows.map(row => [row.start_time, row.end_time]) };
+  return { hour, start: time, spans: rows.map(row => [row.start_time, row.end_time, row.continues]) };
 }
 
 export function Recordings({ expired }: { expired: () => void }) {

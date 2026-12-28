@@ -94,3 +94,53 @@ for (const mobile of [false, true]) {
     }
   });
 }
+
+// @REQ-REC-008 @REQ-REC-001
+test('footage with a keyframe each minute plays, seeks and crosses the hour', async () => {
+  test.setTimeout(90000);
+  const fixture = await start('sparse_keyframes_fixture');
+  const browser = await launch(fixture.pin, false);
+  try {
+    const page = await browser.newPage();
+    await page.goto(fixture.origin);
+    await signIn(page);
+    await page.getByRole('button', { name: 'Recordings' }).click();
+    await expect.poll(() => width(page)).toBe(32);
+    const rows: { start_time: number }[] = await page.evaluate(async () => (await fetch('/api/door/recordings')).json());
+    const first = Math.min(...rows.map(row => row.start_time));
+    // The picture gets brighter with each frame after a keyframe, two a second.
+    const error = () => video(page).evaluate((v: HTMLVideoElement, first) => {
+      const canvas = new OffscreenCanvas(1, 1).getContext('2d')!;
+      canvas.drawImage(v, 0, 0, 1, 1);
+      const time = Number(document.querySelector<HTMLInputElement>('.strip input')!.value) - first;
+      const expected = (40 + time % 60 * 2 - 16) * 255 / 219;
+      return Math.abs(canvas.getImageData(0, 0, 1, 1).data[0] - expected);
+    }, first);
+
+    // The hour starts 50 seconds into the first minute, without a keyframe.
+    await open(page, first + 52);
+    await expect.poll(() => position(page), { timeout: 10000 }).toBeGreaterThanOrEqual(first + 53);
+    expect(await error()).toBeLessThan(12);
+    await expect(page.getByRole('status')).toBeEmpty();
+
+    // Fast enough to discard played footage while its successors still play.
+    await open(page, first + 61);
+    await expect.poll(() => position(page), { timeout: 10000 }).toBeGreaterThanOrEqual(first + 62);
+    await video(page).evaluate((v: HTMLVideoElement) => { v.playbackRate = 8; });
+    await expect.poll(() => position(page), { timeout: 20000 }).toBeGreaterThanOrEqual(first + 165);
+    expect(await error()).toBeLessThan(25);
+    expect(await video(page).evaluate((v: HTMLVideoElement) => v.currentTime - v.buffered.start(0))).toBeLessThan(110);
+    await expect(page.getByRole('status')).toHaveText('No more footage in this hour.', { timeout: 20000 });
+    await expect(page.getByRole('alert')).toHaveCount(0);
+
+    // Without its keyframe, the rest of that minute is skipped, not shown broken.
+    await page.route(`**/recordings/${first + 60}-*.mp4`, route => route.fulfill({ status: 404 }));
+    await open(page, first + 85);
+    await expect(page.getByRole('status')).toContainText('No footage for 35 s', { timeout: 10000 });
+    await expect.poll(() => position(page), { timeout: 10000 }).toBeGreaterThanOrEqual(first + 121);
+    expect(await error()).toBeLessThan(12);
+  } finally {
+    await browser.close();
+    await fixture.stop();
+  }
+});

@@ -18,6 +18,7 @@
 ### Behavioural Acceptance Criteria
 - **Given** a camera configured with `pre_capture: 5` seconds and `record` enabled, **When** an alert or motion trigger occurs, **Then** the persisted recording includes at least 5 seconds of GOP-aligned video prior to the trigger without re-encoding.
 - **Given** 10-second segment rotation across multiple cameras, **When** segments complete, **Then** metadata rows (`start_time`, `end_time`, `motion`, `objects`, `segment_size`) are committed in batched SQLite WAL transactions.
+- **Given** a healthy stream whose keyframes are further apart than a segment may last or grow, **When** a segment reaches its limit, **Then** recording continues in a new segment without losing a frame, and playback and retention treat it as dependent on the segments before it.
 
 ---
 

@@ -40,9 +40,9 @@ gh run list --branch main --limit 3
 ### Current direction
 
 Follow the [roadmap](roadmap.md). The goal is to replace Frigate on the owner's
-cameras, not full parity. The next fix is #224: the recorder drops footage when
-keyframes are far apart. Then come camera motion events (`REQ-ING-007`, #216) and
-the detection engine comparison (`REQ-DET-007`, #217). Recording playback (#218)
+cameras, not full parity. The #224 fix records without gaps when
+keyframes are far apart; it still needs a preview, a field check and a stable
+backport. Then come camera motion events (`REQ-ING-007`, #216) and the detection engine comparison (`REQ-DET-007`, #217). Recording playback (#218)
 shipped in v0.2.0-alpha.22; H.265 on the old host, Safari and several cameras at
 once remain untested. The old host does not need to run detection.
 M5–M8 are not scheduled.

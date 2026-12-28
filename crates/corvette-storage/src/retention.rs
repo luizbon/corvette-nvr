@@ -1,12 +1,16 @@
 //! Tiered retention policy engine (`continuous`, `motion`, `detections`, `alerts`) and emergency reaper.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
 use corvette_domain::CameraId;
 use corvette_security::confine_relative_path;
 
-use crate::{RecordingSegment, StorageDb, StorageError};
+use crate::{
+    RecordingSegment, StorageDb, StorageError,
+    segment_file::{LONGEST_CHAIN_S, continues},
+};
 
 pub(crate) const SECONDS_PER_DAY: i64 = 86_400;
 
@@ -78,14 +82,21 @@ pub fn reap_segments(
         .retention
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut segments = db.list_segments_for_camera(camera_id)?;
-    db.exclude_event_windows(camera_id, now_unix_s, &mut segments)?;
+    let segments = db.list_segments_for_camera(camera_id)?;
+    let mut free = segments.clone();
+    db.exclude_event_windows(camera_id, now_unix_s, &mut free)?;
+    let free: HashSet<_> = free.iter().filter(|s| !s.protected).map(|s| s.id).collect();
+    let pinned = with_dependencies(&segments, |seg| !free.contains(&seg.id));
+    let current = with_dependencies(&segments, |seg| !is_expired(seg, cfg, now_unix_s));
     let mut report = ReapReport::default();
     let mut delete_ids = Vec::new();
     let mut surviving = Vec::new();
 
     for seg in segments {
-        if !seg.protected && is_expired(&seg, cfg, now_unix_s) {
+        if pinned.contains(&seg.id) {
+            continue;
+        }
+        if !current.contains(&seg.id) {
             remove_confined_file(recordings_root, &seg.relative_path)?;
             report.expired_deleted += 1;
             report.bytes_reclaimed = report
@@ -98,14 +109,20 @@ pub fn reap_segments(
     }
 
     if current_free_bytes.saturating_add(report.bytes_reclaimed) < cfg.emergency_free_min_bytes {
+        let mut head = None;
         for seg in surviving {
+            // Do not stop halfway: the rest of a long GOP could not be decoded.
+            let depends = continues(&seg.relative_path);
+            let orphaned =
+                depends && head.is_some_and(|start| seg.start_time_s - start <= LONGEST_CHAIN_S);
             if current_free_bytes.saturating_add(report.bytes_reclaimed)
                 >= cfg.emergency_high_water_bytes
+                && !orphaned
             {
                 break;
             }
-            if seg.protected {
-                continue;
+            if !depends || head.is_none() {
+                head = Some(seg.start_time_s);
             }
             remove_confined_file(recordings_root, &seg.relative_path)?;
             report.emergency_deleted += 1;
@@ -118,6 +135,27 @@ pub fn reap_segments(
 
     let _ = db.delete_segments_by_ids(&delete_ids)?;
     Ok(report)
+}
+
+/// IDs of the wanted segments and of the earlier ones they need for decoding.
+/// Segments ascend by time.
+fn with_dependencies(
+    segments: &[RecordingSegment],
+    wanted: impl Fn(&RecordingSegment) -> bool,
+) -> HashSet<i64> {
+    let mut ids = HashSet::new();
+    let mut needed_by: Option<i64> = None;
+    for seg in segments.iter().rev() {
+        if wanted(seg) {
+            needed_by = Some(seg.start_time_s);
+        }
+        needed_by = needed_by.filter(|time| time - seg.start_time_s <= LONGEST_CHAIN_S);
+        if needed_by.is_some() {
+            ids.insert(seg.id);
+        }
+        needed_by = needed_by.filter(|_| continues(&seg.relative_path));
+    }
+    ids
 }
 
 fn is_expired(seg: &RecordingSegment, cfg: &RetentionConfig, now_unix_s: i64) -> bool {

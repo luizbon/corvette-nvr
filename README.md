@@ -73,6 +73,12 @@ shared `index.sqlite` there. Unprotected footage expires by policy; on Unix,
 free space below 256 MiB also triggers emergency cleanup towards 512 MiB free.
 Stop with Ctrl-C or SIGTERM on Unix. A timed-out or failed flush exits nonzero.
 
+Segments normally start at a keyframe. If none arrives before twice the target
+length, or before 8 MiB, recording continues in a file named `cv1c_…`. That file
+cannot be decoded without the ones before it, back to the last `cv1_…` file.
+Retention keeps those earlier files for as long as they are needed, up to one
+hour back. Older versions do not index or play `cv1c_…` files.
+
 ### Activity retention on shared streams
 
 With `decode: true` and `record` and `detect` on the **same URL**, new segments
@@ -85,7 +91,7 @@ Check disk capacity before enabling analysis; emergency cleanup still applies.
 Separate detect URLs use checked absolute microsecond intervals derived from
 each source's first-frame receive-time origin. These origins are not a
 synchronized device clock. Missing, overflowing or ambiguous intervals do not
-match. Rotation keyframes form an exclusive boundary, so adjacent segments do
+match. The frame that starts a new segment forms an exclusive boundary, so adjacent segments do
 not share one sample. Late results can update the last 128 segments of the
 active session only in the same admission and stream generation. Reconnects,
 packet discontinuity, privacy changes and replacement sources clear stale
@@ -772,7 +778,7 @@ not recording. Viewers can never exceed this limit.
 | `/api/stats` | Service uptime and per-camera watchdog status, counters and quality. `camera_fps` averages frame intervals using stream timestamps since connection; idle, stalled and disconnected cameras report zero. |
 | `/api/events?cameras=driveway&limit=10` | Custom events, newest first. Optional `cameras` (alias `camera`) takes `all` or comma-separated visible IDs; `limit` is 1–65535 (default 100). |
 | `/api/{camera}/recordings` | Up to 100 indexed segments, newest first, with `camera`, `start_time` and `end_time` in Unix seconds. No file paths or media bytes. |
-| `/api/{camera}/recordings?start=S&end=E` | Segments overlapping that range, oldest first. Both bounds are Unix seconds, at most one hour apart. |
+| `/api/{camera}/recordings?start=S&end=E` | Segments overlapping that range, oldest first. Both bounds are Unix seconds, at most one hour apart. `continues` is true for a segment without a keyframe at its start; the segments it needs are listed before it, even if they start before the range. |
 | `/api/{camera}/recordings/{start}-{end}.mp4` | One segment as fMP4, addressed by its listed bounds. 404 when it has expired; 503 when four downloads are already running. |
 
 Unknown query parameters return 400. An inaccessible or unknown camera in the

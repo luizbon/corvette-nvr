@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::{Mutex, RwLock};
 pub mod events;
 mod playback;
+pub use playback::Listed;
 mod snapshots;
 mod timeline;
 
@@ -220,7 +221,7 @@ impl StorageDb {
                     segment_size_bytes, protected
              FROM recording_segments
              WHERE camera_id = ?1
-             ORDER BY start_time_s ASC",
+             ORDER BY start_time_s, end_time_s, id",
         )?;
         let rows = stmt.query_map([camera_id.as_str()], |row| {
             let cam_raw: String = row.get(1)?;

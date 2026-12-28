@@ -211,3 +211,93 @@ async fn browser_fixture() {
     }
     server.stop(Signal::TERM, true).await;
 }
+
+/// One keyframe a minute, two frames a second, starting 50 seconds before an
+/// hour. See `sparse.sh` for how the video was made.
+fn sparse_archive(root: &std::path::Path, start_s: i64) {
+    use corvette_media::{
+        EncodedPacket, MediaCodec, StreamDescriptor, VideoDimensions, VideoStream,
+    };
+    use corvette_storage::{RecorderConfig, SegmentRecorder};
+    let stream = include_bytes!("sparse.h264");
+    let starts: Vec<_> = (0..stream.len() - 3)
+        .filter(|&i| stream[i..i + 3] == [0, 0, 1])
+        .collect();
+    let nals: Vec<&[u8]> = starts
+        .iter()
+        .enumerate()
+        .map(|(n, &at)| {
+            let end = starts.get(n + 1).map_or(stream.len(), |&next| next);
+            let nal = &stream[at + 3..end];
+            &nal[..nal.iter().rposition(|&b| b != 0).expect("NAL") + 1]
+        })
+        .collect();
+    let find = |kind| *nals.iter().find(|nal| nal[0] & 31 == kind).expect("NAL");
+    let (sps, pps) = (find(7), find(8));
+    let mut avcc = vec![1, sps[1], sps[2], sps[3], 0xff, 0xe1, 0, sps.len() as u8];
+    avcc.extend_from_slice(sps);
+    avcc.extend_from_slice(&[1, 0, pps.len() as u8]);
+    avcc.extend_from_slice(pps);
+    let camera = CameraId::new("door").expect("camera");
+    let descriptor = StreamDescriptor {
+        codec: MediaCodec::H264,
+        dimensions: Some(VideoDimensions::new(32, 32).expect("size")),
+        clock_rate: 90_000,
+        extradata: Bytes::from(avcc),
+    };
+    let mut recorder = SegmentRecorder::new(RecorderConfig {
+        camera_id: camera.clone(),
+        recordings_root: root.to_path_buf(),
+        segment_duration_us: 10_000_000,
+        codec: descriptor.codec,
+        dimensions: descriptor.dimensions.expect("size"),
+        timescale: descriptor.clock_rate,
+        extradata: descriptor.extradata.clone(),
+    })
+    .expect("recorder");
+    let video = std::sync::Arc::new(VideoStream {
+        parameters: None,
+        start_unix_us: start_s * 1_000_000,
+        descriptor,
+    });
+    let frames = nals.iter().filter(|nal| matches!(nal[0] & 31, 1 | 5));
+    for (pts_us, nal) in (0..).step_by(500_000).zip(frames) {
+        let mut payload = (nal.len() as u32).to_be_bytes().to_vec();
+        payload.extend_from_slice(nal);
+        let packet = EncodedPacket {
+            camera_id: camera.clone(),
+            role: corvette_domain::StreamRole::Record,
+            codec: MediaCodec::H264,
+            video: Some(video.clone()),
+            pts_us,
+            dts_us: pts_us,
+            is_keyframe: nal[0] & 31 == 5,
+            payload: payload.into(),
+        };
+        recorder
+            .push_packet(&std::sync::Arc::new(packet))
+            .expect("sample");
+    }
+    recorder.flush().expect("flush");
+}
+
+// @REQ-REC-008 @REQ-REC-001
+#[tokio::test]
+#[ignore = "driven by web/tests/recordings.spec.ts"]
+async fn sparse_keyframes_fixture() {
+    let root = tempfile::tempdir().expect("root");
+    let dir = root.path();
+    let (client, _camera, path) = camera_fixture(dir, "viewers: {guest: [door]}").await;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs() as i64;
+    let recordings = dir.join("recordings");
+    fs::create_dir(&recordings).expect("archive");
+    sparse_archive(&recordings, now - now % 3600 - 3600 - 50);
+    bootstrap(&path, PASSWORD, true);
+    provision(&path, Some("guest"), VIEWER, true);
+    let server = client.start(&path).await;
+    browse(dir, &client).await;
+    server.stop(Signal::TERM, true).await;
+}
