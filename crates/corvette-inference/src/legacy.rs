@@ -7,7 +7,7 @@ use super::{
 };
 use corvette_tracking::{Masks, Rect};
 use std::{path::Path, sync::Arc};
-use tract_tflite::prelude::*;
+use tract_tflite::{internal::tract_core::tract_linalg::knobs::TRACT_CPU_ISA, prelude::*};
 
 use super::model::{Head, check_head, read, validate_rgb};
 pub use super::{Model, ModelError};
@@ -127,6 +127,23 @@ fn float_slice(tensor: &Tensor) -> Result<&[f32], ModelError> {
         .map_err(|_| ModelError::Run)
 }
 
+/// CPU features tract must not use, in its `TRACT_CPU_ISA` syntax. Its AMX
+/// kernels read operand B in blocks of 64 rows, but the packing pads only to 4,
+/// so they can read past the buffer and crash the process (#226). Naming a
+/// feature of another architecture makes tract panic.
+fn isa_edit(arch: &str) -> &'static str {
+    match arch {
+        "x86_64" => "-amx-int8,-amx-bf16",
+        _ => "",
+    }
+}
+
+/// tract probes the CPU once per process, so call this before it sees a graph.
+/// Replaces any `TRACT_CPU_ISA` from the environment.
+fn exclude_unsafe_kernels() {
+    TRACT_CPU_ISA.set(Some(isa_edit(std::env::consts::ARCH).to_owned()));
+}
+
 struct CpuGraph {
     proto: tract_tflite::internal::TfliteProtoModel,
     model: TypedModel,
@@ -137,6 +154,7 @@ struct CpuGraph {
 impl CpuGraph {
     fn load(root: &Path, spec: &Model<'_>) -> Result<Self, ModelError> {
         let bytes = read(root, spec)?;
+        exclude_unsafe_kernels();
         let format = tract_tflite::tflite();
         let proto = format
             .proto_model_for_read(&mut bytes.as_slice())
@@ -249,6 +267,7 @@ impl<'a> super::DetectorBackend<'a> for Legacy<'a> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used)]
     use super::*;
 
     // @REQ-DET-003
@@ -266,6 +285,24 @@ mod tests {
             let dt = DatumType::QI8(QParams::ZpScale { zero_point, scale });
             assert_eq!(signed(dt), Err(ModelError::Quantization));
         }
+    }
+
+    // @REQ-DET-003
+    #[test]
+    fn loading_a_model_excludes_the_amx_kernels() {
+        use tract_tflite::internal::tract_core::tract_linalg::isa::{Isa, native};
+        assert_eq!(isa_edit("x86_64"), "-amx-int8,-amx-bf16");
+        assert_eq!(isa_edit("aarch64"), "");
+        CpuGraph::load(Path::new("fixtures"), &MARKER)
+            .and_then(CpuGraph::compile)
+            .expect("marker");
+        assert_eq!(
+            TRACT_CPU_ISA.get().as_deref(),
+            Some(isa_edit(std::env::consts::ARCH))
+        );
+        // Only an AMX host can fail this one.
+        assert!(!native().has(Isa::X86_64AmxInt8));
+        assert!(!native().has(Isa::X86_64AmxBf16));
     }
 
     // @REQ-DET-003
