@@ -97,7 +97,7 @@ for (const mobile of [false, true]) {
 
 // @REQ-REC-008 @REQ-REC-001
 test('footage with a keyframe each minute plays, seeks and crosses the hour', async () => {
-  test.setTimeout(90000);
+  test.setTimeout(120000);
   const fixture = await start('sparse_keyframes_fixture');
   const browser = await launch(fixture.pin, false);
   try {
@@ -119,6 +119,8 @@ test('footage with a keyframe each minute plays, seeks and crosses the hour', as
 
     // The hour starts 50 seconds into the first minute, without a keyframe.
     await open(page, first + 52);
+    // The newest footage may still be playing, so wait for the earlier time.
+    await expect.poll(() => position(page), { timeout: 10000 }).toBeLessThan(first + 60);
     await expect.poll(() => position(page), { timeout: 10000 }).toBeGreaterThanOrEqual(first + 53);
     expect(await error()).toBeLessThan(12);
     await expect(page.getByRole('status')).toBeEmpty();
@@ -127,9 +129,10 @@ test('footage with a keyframe each minute plays, seeks and crosses the hour', as
     await open(page, first + 61);
     await expect.poll(() => position(page), { timeout: 10000 }).toBeGreaterThanOrEqual(first + 62);
     await video(page).evaluate((v: HTMLVideoElement) => { v.playbackRate = 8; });
-    await expect.poll(() => position(page), { timeout: 20000 }).toBeGreaterThanOrEqual(first + 165);
+    await expect.poll(() => position(page), { timeout: 40000 }).toBeGreaterThanOrEqual(first + 265);
     expect(await error()).toBeLessThan(25);
-    expect(await video(page).evaluate((v: HTMLVideoElement) => v.currentTime - v.buffered.start(0))).toBeLessThan(110);
+    // Over 200 seconds have played since the first loaded keyframe.
+    expect(await video(page).evaluate((v: HTMLVideoElement) => v.currentTime - v.buffered.start(0))).toBeLessThan(150);
     await expect(page.getByRole('status')).toHaveText('No more footage in this hour.', { timeout: 20000 });
     await expect(page.getByRole('alert')).toHaveCount(0);
 

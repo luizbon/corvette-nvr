@@ -97,7 +97,7 @@ function mediaSource(video: HTMLVideoElement): MediaSource | undefined {
   return new managed();
 }
 
-/** Plays one hour of listed segments. Holds about a minute of video at a time. */
+/** Plays one hour of listed segments. Holds about a minute of video, or more if keyframes are sparse. */
 export function play(video: HTMLVideoElement, camera: string, spans: Span[], start: number, events: Events) {
   const source = mediaSource(video);
   if (!source) {
@@ -137,6 +137,7 @@ export function play(video: HTMLVideoElement, camera: string, spans: Span[], sta
   }
   // Removal runs on to the next keyframe, so stop exactly at one.
   async function evict() {
+    if (!buffer?.buffered.length || video.currentTime - buffer.buffered.start(0) <= BEHIND * 2) return;
     const start = keyframes.filter(time => time <= video.currentTime - BEHIND).pop();
     if (start === undefined || start === keyframes[0]) return;
     keyframes = keyframes.filter(time => time >= start);
@@ -149,7 +150,6 @@ export function play(video: HTMLVideoElement, camera: string, spans: Span[], sta
     const offset = shift(previous, streamTime(clip), listed);
     buffer.timestampOffset = offset;
     keyframes.push(streamTime(clip) + offset);
-    if (buffer.buffered.length && video.currentTime - buffer.buffered.start(0) > BEHIND * 2) await evict();
     await apply(target => target.appendBuffer(clip));
     return offset;
   }
@@ -177,6 +177,7 @@ export function play(video: HTMLVideoElement, camera: string, spans: Span[], sta
       if (signal.aborted) return;
       if (clip === 'expired') { stop(); return events.expired(); }
       decodable = !!clip;
+      if (clip) await evict();
       if (clip && continues) await apply(target => target.appendBuffer(mediaOnly(clip)));
       else if (clip) offset = await append(clip, from - base, offset);
       // Skipped footage is not loaded: waiting for it to play would never end.
