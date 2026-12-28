@@ -17,14 +17,14 @@ and the [matrix](requirements/traceability-matrix.md) defines each requirement.
 
 ## What works today
 
-As of `c47c9b7` (v0.2.0-alpha.21 plus later fixes on main):
+As of v0.2.0-alpha.23:
 
 | Area | State |
 | --- | --- |
-| Recording, live view, RTSP restream, accounts, privacy holds | Stable; the pilot runs v0.1.4 beside Frigate |
+| Recording, live view, RTSP restream, accounts, privacy holds | Stable; the pilot runs v0.1.5 beside Frigate |
 | Motion, zones, tracking, object history, snapshots | Preview; field-tested on public fixtures only |
-| Retention by activity | Works when record and detect share a stream; separate streams wait on [#209](https://github.com/luizbon/corvette-nvr/pull/209) |
-| Watching recordings | On main ([#219](https://github.com/luizbon/corvette-nvr/pull/219)): pick a camera and time, play and seek; field test pending |
+| Retention by activity | Works for shared and separate record/detect streams ([#209](https://github.com/luizbon/corvette-nvr/pull/209)); real-camera comparison pending |
+| Watching recordings | Preview ([#219](https://github.com/luizbon/corvette-nvr/pull/219)): pick a camera and time, play and seek; field test pending |
 | Alerts and review | Missing: nothing in `serve` sets `has_alert`, so `alerts_days` has no effect |
 | Detection speed | Too slow on the old host: 8–9 s per inference at half a CPU ([#170](https://github.com/luizbon/corvette-nvr/issues/170)) |
 
@@ -32,8 +32,8 @@ As of `c47c9b7` (v0.2.0-alpha.21 plus later fixes on main):
 
 Each step ends with something a user can do. Work on one PR at a time.
 
-1. **Finish #191.** Merge #209 after its missing fixes are restored and the
-   gates pass on the final head.
+1. **Finish #191.** #209 is merged; compare the stored retention tiers on real
+   cameras with separate record and detect streams.
 2. **Watch a recording** (`REQ-REC-008`, M2). Pick a camera and time, play and
    seek. This needs neither detection nor decoding, so it can ship to stable.
 3. **Use the camera's motion events** (`REQ-ING-007`, M2). First check, read-only,

@@ -40,10 +40,11 @@ gh run list --branch main --limit 3
 ### Current direction
 
 Follow the [roadmap](roadmap.md). The goal is to replace Frigate on the owner's
-cameras, not full parity. Recording playback (`REQ-REC-008`, #218) is on main and
-goes out in v0.2.0-alpha.22; its field test on the old host is the next evidence
-needed. Then come camera motion events (`REQ-ING-007`, #216) and the detection
-engine comparison (`REQ-DET-007`, #217). #209 (#191) proceeds separately. The old host does not need to run detection.
+cameras, not full parity. The next fix is #224: the recorder drops footage when
+keyframes are far apart. Then come camera motion events (`REQ-ING-007`, #216) and
+the detection engine comparison (`REQ-DET-007`, #217). Recording playback (#218)
+shipped in v0.2.0-alpha.22; H.265 on the old host, Safari and several cameras at
+once remain untested. The old host does not need to run detection.
 M5–M8 are not scheduled.
 
 ### Daily contributor check
@@ -76,12 +77,12 @@ outcomes on GitHub; keep watching the active implementation PR independently.
 - [PR #209](https://github.com/luizbon/corvette-nvr/pull/209) implements
   independent record/detect URL alignment with admission generations and
   checked absolute intervals. Late independent reports cannot replace the
-  current source, and flush or gap boundaries do not invent coverage. It is not
-  deployed; field comparison and release validation remain separate.
+  current source, and flush or gap boundaries do not invent coverage. It is merged
+  and goes out in v0.2.0-alpha.23; the real-camera comparison in #191 remains.
 - [Alpha.20 on the old host](https://github.com/luizbon/corvette-nvr/issues/60#issuecomment-8079363160)
   closed #60 with an isolated public fixture. It did not qualify real feeds.
 - M1 recorder and Live shipped. M2 detection/tracking is in progress. The pilot
-  runs **v0.1.4** alongside Frigate. [#198](https://github.com/luizbon/corvette-nvr/issues/198)
+  runs **v0.1.5** alongside Frigate, with recording off (#222). [#198](https://github.com/luizbon/corvette-nvr/issues/198)
   closed after the isolated alpha.19 trial and stable #201 backport of #200.
   See the final issue comment for deployment evidence and rollback.
 - [#191](https://github.com/luizbon/corvette-nvr/issues/191) targets activity

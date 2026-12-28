@@ -492,7 +492,7 @@ checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
 name = "corvette-api"
-version = "0.2.0-alpha.22"
+version = "0.2.0-alpha.23"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -532,7 +532,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-config"
-version = "0.2.0-alpha.22"
+version = "0.2.0-alpha.23"
 dependencies = [
  "corvette-domain",
  "corvette-security",
@@ -546,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-domain"
-version = "0.2.0-alpha.22"
+version = "0.2.0-alpha.23"
 dependencies = [
  "schemars",
  "serde",
@@ -555,7 +555,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-inference"
-version = "0.2.0-alpha.22"
+version = "0.2.0-alpha.23"
 dependencies = [
  "corvette-domain",
  "corvette-security",
@@ -575,7 +575,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-media"
-version = "0.2.0-alpha.22"
+version = "0.2.0-alpha.23"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -596,7 +596,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-nvr"
-version = "0.2.0-alpha.22"
+version = "0.2.0-alpha.23"
 dependencies = [
  "base64 0.23.1",
  "corvette-api",
@@ -632,7 +632,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-reqcheck"
-version = "0.2.0-alpha.22"
+version = "0.2.0-alpha.23"
 dependencies = [
  "tempfile",
  "thiserror",
@@ -640,7 +640,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-runtime"
-version = "0.2.0-alpha.22"
+version = "0.2.0-alpha.23"
 dependencies = [
  "corvette-domain",
  "sysinfo",
@@ -653,7 +653,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-security"
-version = "0.2.0-alpha.22"
+version = "0.2.0-alpha.23"
 dependencies = [
  "argon2",
  "corvette-domain",
@@ -667,7 +667,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-storage"
-version = "0.2.0-alpha.22"
+version = "0.2.0-alpha.23"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -691,7 +691,7 @@ dependencies = [
 
 [[package]]
 name = "corvette-tracking"
-version = "0.2.0-alpha.22"
+version = "0.2.0-alpha.23"
 dependencies = [
  "corvette-domain",
  "criterion",
