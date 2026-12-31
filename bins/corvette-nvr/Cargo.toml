@@ -42,6 +42,7 @@ rcgen.workspace = true
 tokio-rustls.workspace = true
 sysinfo.workspace = true
 tempfile.workspace = true
+tracing-subscriber.workspace = true
 base64.workspace = true
 rusqlite.workspace = true
 tokio = { workspace = true, features = ["net", "io-util", "test-util"] }

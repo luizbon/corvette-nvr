@@ -362,6 +362,16 @@ fn input_error(reason: &'static str) -> RuntimeError {
     RuntimeError::WorkerFailed(format!("input: {reason}"))
 }
 
+// Separate record and detect URLs retry independently, so say which one failed.
+fn in_stream(role: StreamRole, error: RuntimeError) -> RuntimeError {
+    match error {
+        RuntimeError::WorkerFailed(reason) => {
+            RuntimeError::WorkerFailed(format!("{role:?} stream: {reason}"))
+        }
+        other => other,
+    }
+}
+
 // Media errors can include credentials, request URLs or raw packet data. Only
 // static categories may cross the boundary to the supervisor's error log.
 fn media_failure(error: MediaError) -> RuntimeError {
@@ -390,7 +400,7 @@ fn check_transition(
     change: Option<corvette_media::watchdog::StreamStatusChange>,
 ) -> Result<(), RuntimeError> {
     if let Some(change) = change {
-        tracing::info!(camera = %change.camera_id, status = ?change.current, "recording stream status");
+        tracing::info!(camera = %change.camera_id, role = ?change.role, status = ?change.current, "stream status");
         if change.current == StreamStatus::Offline {
             return Err(input_error("watchdog expired"));
         }
@@ -408,7 +418,7 @@ impl Input {
             };
             let result = self.session(&cancel, &lease).await;
             if !lease.revoked.is_cancelled() {
-                return result;
+                return result.map_err(|error| in_stream(self.config.role, error));
             }
             // A policy stop is not a failed stream. Park here, outside the retry loop.
         }
@@ -916,6 +926,69 @@ cameras:
                 .await,
             Ok(())
         );
+    }
+
+    // @REQ-ING-005
+    #[test]
+    fn status_changes_log_the_stream_role() {
+        let log = tempfile::NamedTempFile::new().expect("log");
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(log.reopen().expect("writer"))
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        for role in [StreamRole::Record, StreamRole::Detect] {
+            let change = corvette_media::watchdog::StreamStatusChange {
+                camera_id: CameraId::new("door").expect("camera"),
+                role,
+                previous: StreamStatus::Online,
+                current: StreamStatus::Stalled,
+            };
+            assert_eq!(check_transition(Some(change)), Ok(()));
+        }
+        let messages = std::fs::read_to_string(log.path()).expect("messages");
+        for role in ["Record", "Detect"] {
+            let line = format!("stream status camera=door role={role} status=Stalled");
+            assert!(messages.contains(&line), "{messages}");
+        }
+        assert!(!messages.contains("recording stream"), "{messages}");
+    }
+
+    // @REQ-FND-001 @REQ-ING-005
+    #[tokio::test]
+    async fn separate_streams_name_their_role_when_they_fail() {
+        let dir = tempfile::tempdir().expect("root");
+        let cfg = CorvetteConfig::from_yaml_str(
+            "cameras:
+  door:
+    decode: true
+    record: {enabled: true, continuous_days: 1}
+    streams:
+      - {url: 'rtsp://192.0.2.1/main', roles: [record]}
+      - {url: 'rtsp://192.0.2.1/sub', roles: [detect]}",
+        )
+        .expect("config");
+        let (primary, secondary) = prepare(&cfg, dir.path()).expect("prepare").split();
+        let id = CameraId::new("door").expect("camera");
+        for (mut workers, role) in [
+            (primary, StreamRole::Record),
+            (secondary, StreamRole::Detect),
+        ] {
+            // The outbound guard rejects loopback, so this fails without a network.
+            let input = workers.0.get_mut(&id).expect("entry").as_mut();
+            input.expect("input").config.url =
+                corvette_security::RedactedUrl::parse("rtsp://operator:secret@127.0.0.1/private")
+                    .expect("url");
+            let run = workers.run(id.clone(), CancellationToken::new());
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(5), run)
+                    .await
+                    .expect("a failed stream returns to the supervisor"),
+                Err(RuntimeError::WorkerFailed(format!(
+                    "{role:?} stream: input: invalid endpoint"
+                )))
+            );
+        }
     }
 
     // @REQ-ING-005

@@ -778,6 +778,8 @@ deduplication and merge evidence. Local preflight: 69 passed, max CRAP 20.01.
 
 - [PR #239](https://github.com/luizbon/corvette-nvr/pull/239) derives browser codec strings from `hvcC` for [#218](https://github.com/luizbon/corvette-nvr/issues/218) (`REQ-REC-008`). It replaces the fixed H.265 fallback with the stream's profile, tier, level and constraints. Unit regressions cover AVC and HEVC fields. See the PR for exact-head gates. Real-camera, old-host and Safari playback qualification remains open.
 
+- Stream role in logs for [#240](https://github.com/luizbon/corvette-nvr/issues/240) (`REQ-FND-001`, `REQ-ING-005`): failure and status lines name the stream (`Record`, `Detect` or `Live`), so a camera with separate URLs shows which one dropped. Reconnect behaviour is unchanged. See the PR for exact-head gates and merge status.
+
 ## Next work
 
 **Roadmap re-evaluation, 2026-12-27.** Adds `REQ-REC-008` (recording playback),
