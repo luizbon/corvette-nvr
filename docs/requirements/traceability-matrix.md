@@ -47,7 +47,7 @@ This matrix maps all **15 Epics** and **93 Requirements** in `docs/requirements/
 | `REQ-ING-004` | `EPIC-04` | `M1` | `P1` | Automatic Stream Codec/Resolution Probing & Timestamp Alignment | `frigate/util/media.py` |
 | `REQ-ING-005` | `EPIC-04` | `M1` | `P0` | Per-Camera Stream Watchdog & Connection Quality Scoring | `frigate/camera/state.py` |
 | `REQ-ING-006` | `EPIC-04` | `M2` | `P0` | Per-Camera Privacy Hold and Safe Resume | Corvette privacy policy |
-| `REQ-ING-007` | `EPIC-04` | `M2` | `P1` | Camera-Provided Motion Events | Corvette camera-side motion |
+| `REQ-ING-007` | `EPIC-04` | `M2` | `P1` | External Motion State via MQTT | Corvette native MQTT motion input |
 | `REQ-STR-001` | `EPIC-05` | `M1` | `P0` | Zero-Copy Encoded Packet Fan-Out Bus | `go2rtc` stream sharing & `frigate/output/` |
 | `REQ-STR-002` | `EPIC-05` | `M1` | `P0` | Low-Latency MSE (fMP4 over WebSocket) & HLS Live Streaming | `frigate/output/camera.py` |
 | `REQ-STR-003` | `EPIC-05` | `M8` | `P1` | Native WebRTC Live Streaming & Two-Way Audio Talkback | `go2rtc` WebRTC & two-way audio |

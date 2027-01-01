@@ -17,7 +17,8 @@
 
 ### Behavioural Acceptance Criteria
 - **Given** native Corvette mode, **When** selected cameras produce supported state or events, **Then** publish only the versioned [native contract](../home-assistant.md) for explicitly exported keys and never publish or accept Frigate topics by default. Keep recording independent of broker availability and queue saturation.
-- **Given** native mode, **When** HA sends an unsupported capability, command or schema, **Then** reject it without changing configuration or camera state. Only advisory visibility is accepted from the companion in v1.
+- **Given** native mode, **When** HA sends an unsupported capability, command or schema, **Then** reject it without changing configuration or camera state. The only v1 companion inputs are advisory visibility and external motion.
+- **Given** an opted-in motion key (M2 subset for REQ-ING-007), **When** MQTT messages arrive, **Then** accept only valid live state on its exact native topic. Reject retained, malformed and unmapped input without refreshing freshness or affecting visibility, privacy or outbound events.
 - **Given** explicitly isolated Frigate compatibility mode and a Home Assistant Frigate integration subscribing to `frigate/#`, **When** events, reviews, `tracked_object_update`, `frigate/<camera>/<role>/status`, or profile changes occur, **Then** schema-compatible JSON payloads are published including `stopped` on graceful LWT shutdown.
 - **Given** Frigate compatibility mode enabled and Home Assistant publishing `ON`/`OFF` to `frigate/<camera>/detect/set` or a profile name to `frigate/profile/set`, **When** received, **Then** Corvette NVR applies the change and publishes the updated state topic.
 
@@ -114,6 +115,7 @@
 
 ### Behavioural Acceptance Criteria
 - **Given** a separately installed HA config entry, **When** the operator selects a device, compatible entity, role, polarity and opaque Corvette key, **Then** persist only explicit mappings, reject collisions and unsupported roles, and let the operator preview exactly which messages will cross MQTT before enabling them.
+- **Given** a mapped motion binary sensor (M2 subset for REQ-ING-007), **When** HA starts, reconnects, observes a change or refreshes, **Then** publish only its current normalized state for that key. Report missing or unknown sources as unavailable, reject Corvette sources and never forward unrelated entities.
 - **Given** a visibility source, **When** HA starts, reconnects, sees a mapped change or reaches the refresh interval, **Then** publish only the normalized display hint defined by `REQ-INT-006`. Ignore unrelated changes. Removing the binding clears its hint and stops refreshes, never controlling capture.
 - **Given** a selected Corvette camera export, **When** `REQ-INT-001` publishes a valid state or live event, **Then** update a stable camera device's HA entities or fire its native automation trigger once per distinct live event within the replay window. A state refresh, retained event, duplicate, stale event or unsupported payload never fires that event trigger or echoes back.
 - **Given** unload, remapping or broker loss, **When** subscriptions end, **Then** detach obsolete listeners and timers, invalidate stale state and avoid duplicate handlers on reload. Unmapped cameras continue streaming independently.

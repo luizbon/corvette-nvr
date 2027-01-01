@@ -98,16 +98,17 @@
 
 ---
 
-## REQ-ING-007: Camera-Provided Motion Events
+## REQ-ING-007: External Motion State via MQTT
 
 - **Priority:** `P1`
 - **Milestone:** `M2`
 - **Labels:** `domain:ingestion`, `security`, `compat:legacy-hw`
 - **Upstream Reference:** Corvette-specific; upstream Frigate computes motion from decoded video.
-- **Elastic Hardware Behaviour:** Uses motion already detected by the camera, initially through ONVIF event subscriptions, so a legacy host can keep motion footage longer without decoding video. On faster hosts the same event can start decoding and detection on demand. Built-in luma motion stays available as an alternative.
-- **Security Constraints:** Off by default and configured per camera. Wrap credentials in `SecretValue`, apply the outbound-host guard, bound response sizes and subscription lifetimes, and never change camera settings.
+- **Elastic Hardware Behaviour:** Home Assistant handles device protocols. Corvette uses mapped motion state for retention without decoding. Built-in luma motion remains a separate option; external motion does not require a detector.
+- **Security Constraints:** External input is off by default. Use only explicitly mapped keys under the native MQTT contract (REQ-INT-001). No camera credentials for motion, direct HA API access, camera control or privacy overrides.
 
 ### Behavioural Acceptance Criteria
-- **Given** a recording camera with camera motion events enabled and `decode: false`, **When** the camera reports motion starting and stopping, **Then** segments overlapping that interval use at least `motion_days`, adjacent quiet segments do not, and no video is decoded.
-- **Given** the event subscription fails, expires or the camera lacks support, **When** recording continues, **Then** motion state becomes unknown rather than quiet, the condition is reported, and reconnection uses bounded backoff without interrupting recording.
-- **Given** a privacy hold or a disabled camera, **When** the hold is applied, **Then** the event connection closes and late events are discarded.
+- **Given** an external motion source and `decode: false`, **When** Corvette receives `on` then `off`, **Then** segments overlapping the observed interval use at least `motion_days`, adjacent quiet segments receive no motion promotion and no video is decoded.
+- **Given** an active mapping, **When** the source becomes unavailable, expires or loses its broker connection, **Then** report unknown rather than quiet, stop extending the interval and continue recording without starting a decoder. Retry broker connections with bounded backoff and require fresh state to recover.
+- **Given** a privacy hold, disabled camera or removed mapping, **When** old messages arrive, **Then** discard them, invalidate prior motion and require fresh state after reactivation. Other cameras remain unaffected.
+- **Given** disabled or internal motion, **When** external messages arrive, **Then** ignore them without changing recording or built-in motion analysis.

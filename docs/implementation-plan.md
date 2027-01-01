@@ -797,7 +797,15 @@ on the old host remains open.
 
 For each PR, link the issue and its [acceptance criteria](requirements/README.md), tag tests that actually assert the behaviour, and run focused tests plus `just preflight`. Record reproducible evidence before closing an issue. Keep this plan separate from the machine-parsed requirements and GitHub sync inputs.
 
-## HA companion delivery track (M8, P2 — not scheduled)
+## External motion via MQTT (M2)
+
+[Planning PR #244](https://github.com/luizbon/corvette-nvr/pull/244) tracks gate
+results and merge status. #216 (REQ-ING-007) uses the [motion contract and
+acceptance plan](home-assistant.md#external-motion-m2). Only the sensor mapping
+and publisher from #148 (REQ-INT-007) and receiver from #89 (REQ-INT-001) move
+forward. Implementation, sensor checks and field validation remain open.
+
+## Remaining HA companion delivery track (M8, P2 — not scheduled)
 
 [Planning PR #150](https://github.com/luizbon/corvette-nvr/pull/150) tracks
 checks and merge status for #149. [Native contract and ordered test plan](home-assistant.md)

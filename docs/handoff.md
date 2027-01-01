@@ -43,8 +43,8 @@ Follow the [roadmap](roadmap.md). The goal is to replace Frigate on the owner's
 cameras, not full parity. The #224 fix records without gaps when
 keyframes are far apart. It goes out in v0.2.0-alpha.24 and passed on two real
 cameras. The stable backport (#231) is merged as 0.1.6 but not published.
-Continued files still need H.265 and Safari checks. Then come camera motion
-events (`REQ-ING-007`, #216) and the detection engine comparison (`REQ-DET-007`,
+Continued files still need H.265 and Safari checks. Then come external motion
+via HA/MQTT (`REQ-ING-007`, #216) and the detection engine comparison (`REQ-DET-007`,
 #217). Recording playback (#218) shipped in v0.2.0-alpha.22; H.265 on the old
 host, Safari and several cameras at once remain untested. The old host does not
 need to run detection.
@@ -103,7 +103,9 @@ outcomes on GitHub; keep watching the active implementation PR independently.
   [field protocol](delivery.md#offline-diagnostic-continuity); no relay needed.
   Do not enable pilot detection or close #170 from offline evidence; it needs
   sustained real motion and loss-free analysis.
-- Home Assistant is deferred. Keep the [separate MQTT integration](home-assistant.md)
+- Only the motion input from #148 and #89 moves into M2 for #216. Check
+  existing HA binary sensors for independent start/stop states before field
+  validation; direct ONVIF probes are no longer a prerequisite. Keep the [separate MQTT integration](home-assistant.md)
   selective and opt-in; no HA-wide inventory/event forwarding or broker changes.
   In [advisory mode](../README.md#origin-controlled-streaming-pilot), the
   origin controls stream availability. A cut alone means **down**, not private.

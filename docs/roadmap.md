@@ -8,9 +8,9 @@ and the [matrix](requirements/traceability-matrix.md) defines each requirement.
 
 - **The old host does not have to run detection.** Recording, live view and
   playback must work there. Object detection can run on faster hardware.
-- **Motion does not have to come from decoded video.** Many cameras already
-  detect motion. Corvette can use their events to keep footage longer and, on
-  faster hosts, to start detection. Built-in motion remains an alternative.
+- **Home Assistant handles external motion.** Use selected sensor states over
+  MQTT instead of adding ONVIF subscriptions or vendor adapters to Corvette.
+  Recording and built-in motion must still work without HA or a broker.
 - **A native C/C++ inference engine is acceptable** if it is measured to be
   better, isolated behind a small adapter, pinned, and shipped with the release.
   The core stays Rust, and `unsafe` stays denied in core crates.
@@ -36,10 +36,11 @@ Each step ends with something a user can do. Work on one PR at a time.
    cameras with separate record and detect streams.
 2. **Watch a recording** (`REQ-REC-008`, M2). Pick a camera and time, play and
    seek. This needs neither detection nor decoding, so it can ship to stable.
-3. **Use the camera's motion events** (`REQ-ING-007`, M2). First check, read-only,
-   which pilot cameras offer ONVIF events. If few do, record that and reconsider
-   the source before building. Prove that motion footage is kept longer with
-   `decode: false`.
+3. **Keep motion footage longer without decoding** (`REQ-ING-007`, #216, M2).
+   Bring forward only the [motion publisher and receiver](home-assistant.md#external-motion-m2)
+   from #148 and #89. Check existing HA sensors for distinct recorder channels
+   and standalone cameras. Prove interval retention with `decode: false` and
+   uninterrupted recording during HA or broker loss. Detector wake-up is later.
 4. **Choose the detection engine** (`REQ-DET-007`, M2). Compare `tract`, LiteRT
    and ONNX Runtime before changing `serve`. Settles #170 and the rest of #193.
 5. **See an event** (`REQ-REV-001`, `REQ-REV-002`, `REQ-REV-003`, `REQ-UI-004`,
@@ -66,7 +67,7 @@ This justifies step 4; it does not select an engine.
 M5–M8 stay in the matrix so the ideas are not lost, but no work is scheduled.
 M8 now also holds hardware decode beyond current VA-API, GPU and NPU inference,
 more model families, WebRTC and talkback, Birdseye, previews, cases, motion
-search, profiles, setup and settings screens, and the Home Assistant companion.
+search, profiles, setup and settings screens, and the rest of the Home Assistant companion.
 
 Pull an item forward only when the owner needs it and has the hardware to test
 it. Previews should ship a user-visible outcome; put diagnostics in the next one.
