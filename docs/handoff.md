@@ -110,8 +110,11 @@ outcomes on GitHub; keep watching the active implementation PR independently.
   and failed-commit regressions passed. Additional regressions cover generation
   invalidation, event camera scope, cursor equality and wraparound, chain
   protection, dependency boundaries, candidate-camera reloads and writer recovery.
-  Full exact-head mutation and maintainer review remain pending. No live footage
-  or configuration was changed.
+  PR #246 merged as `5b1a6703cc28ec9bc7e6bbc1b7457601a9045e5f`; exact-head and
+  post-merge CI passed. Mutation tested 249 cases, caught 233, found 16 unviable,
+  and had zero survivors and zero timeouts. Issue #242 stays open: stable
+  v0.1.6 still cleans up each camera separately, and no release contains the fix yet.
+  No live footage or configuration was changed.
 - [Alpha.20 on the old host](https://github.com/luizbon/corvette-nvr/issues/60#issuecomment-8079363160)
   closed #60 with an isolated public fixture. It did not qualify real feeds.
 - M1 recorder and Live shipped. M2 detection/tracking is in progress. The pilot
